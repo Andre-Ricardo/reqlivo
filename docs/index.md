@@ -8,7 +8,7 @@ O **Reqlivo** é um cliente de APIs open source que funciona localmente, sem cri
 
 Inspirado no [Insomnia](https://insomnia.rest/) e no [Bruno](https://www.usebruno.com/). Projeto independente, sem afiliação com esses produtos.
 
-> **MVP funcional com persistência recuperável e resposta incremental (0.4.0 em preparação local):** HTTP, ambientes, autenticação, scripts, testes, importação/exportação, rascunhos, lixeira, migração com rollback e prévia de resposta durante o envio. A 0.3.0 continua sendo a última release publicada; a 0.4.0 ainda não tem tag nem instaladores públicos. Consulte as [limitações](limitacoes.md) para conhecer o escopo atual.
+> **MVP funcional com persistência recuperável e resposta incremental (0.4.0 publicada):** HTTP, ambientes, autenticação, scripts, testes, importação/exportação, rascunhos, lixeira, migração com rollback e prévia de resposta durante o envio. A [release 0.4.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0) foi publicada em 2026-11-02 com instaladores Linux/Windows e `SHA256SUMS`; a 0.3.0 permanece como release anterior. Consulte as [limitações](limitacoes.md) para conhecer o escopo atual.
 
 ## Comece em poucos comandos
 

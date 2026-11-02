@@ -8,7 +8,7 @@ title: Desktop e releases
 
 ## Instalação
 
-Baixe os artefatos da versão atual em [GitHub Releases](https://github.com/Andre-Ricardo/reqlivo/releases). A [0.3.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) é a última release publicada e contém:
+Baixe os artefatos da versão atual em [GitHub Releases](https://github.com/Andre-Ricardo/reqlivo/releases). A [0.4.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0) é a release atual e contém:
 
 | Sistema | Artefato | Dependência de execução |
 |---|---|---|
@@ -18,7 +18,7 @@ Baixe os artefatos da versão atual em [GitHub Releases](https://github.com/Andr
 
 O arquivo `SHA256SUMS` acompanha a release. Não há assinatura de código nem atualização automática nesta etapa.
 
-A **0.4.0** está em preparação local e ainda não possui tag, workflow remoto, instaladores ou artefatos públicos. Consulte as [notas da 0.4.0](release-0.4.0.md) para o escopo e as limitações de validação.
+A **0.4.0** foi publicada em 2026-11-02 na tag `v0.4.0`; o workflow remoto passou em Linux e Windows e publicou os três instaladores e o `SHA256SUMS`. Consulte as [notas da 0.4.0](release-0.4.0.md) para o escopo, os assets e as limitações de validação.
 
 ## Desenvolvimento
 
@@ -88,14 +88,14 @@ Instaladores ficam em `target/release/bundle/`. O AppImage preserva caminhos rel
 3. Somente após os dois builds passarem, o job com `contents: write` publica uma release com os três instaladores e checksums SHA-256. Uma reexecução substitui os assets da mesma tag.
 4. Usa o `GITHUB_TOKEN` automático; não exige token pessoal ou certificado em secrets.
 
-Para publicar a versão preparada, depois de integrar e validar o código:
+Para publicar uma versão posterior, depois de integrar e validar o código:
 
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
-Para uma versão posterior, atualize os cinco manifestos (`Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` e `package-lock.json`) e as entradas dos pacotes próprios em `Cargo.lock`; gere o lock npm com `npm install --package-lock-only` quando necessário. Confira a consistência antes de criar a tag. A **0.4.0 está preparada localmente**, mas ainda não foi tagueada nem publicada. A versão 0.3.0 foi publicada em 2026-10-27 na tag `v0.3.0`: o workflow remoto passou em Linux e Windows, publicou os três instaladores e o `SHA256SUMS`, e a [release](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) foi verificada. A instalação manual em máquinas limpas e a matriz manual no Windows continuam pendentes; a matriz automatizada Linux em WebView real da 0.3.0 foi executada e está descrita abaixo.
+Antes da tag, atualize os cinco manifestos (`Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` e `package-lock.json`) e as entradas dos pacotes próprios em `Cargo.lock`; gere o lock npm com `npm install --package-lock-only` quando necessário. Confira a consistência antes de criar a tag. A **0.4.0 foi publicada em 2026-11-02 na tag `v0.4.0`**: o [workflow remoto](https://github.com/Andre-Ricardo/reqlivo/actions/runs/41372772358) passou em Linux e Windows, publicou os três instaladores e o `SHA256SUMS`, e a [release](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0) foi verificada. A 0.3.0 foi publicada em 2026-10-27 na tag `v0.3.0`. A instalação manual em máquinas limpas e a matriz manual no Windows continuam pendentes; a matriz automatizada Linux em WebView real da 0.3.0 foi executada e está descrita abaixo.
 
 ## Validação e lacunas
 
@@ -105,7 +105,7 @@ Os testes da ponte IPC verificam criação/persistência/reabertura/exclusão, e
 
 **Observado em execução na 0.3.0:** 107 testes locais aprovados em Linux; `cargo fmt --check`, `cargo test --locked`, `cargo test --workspace --locked`, `cargo check --manifest-path src-tauri/Cargo.toml`, `node --check` e o verificador de versão passaram. A demonstração CLI passou com o servidor sintético, e o cenário de migração/rollback foi executado em cópia temporária. Um harness de teste em Chrome headless exercitou 11 fluxos de interface (rascunhos, guardião, autosave, alterações externas, comparação, YAML inválido, ID duplicado, manifesto e teclado/foco); ele usa um exemplo separado e não cria listener no produto. Evidências: [checks](../../evidencias/reqlivo-v0.3.0/checks.txt), [UI headless](../../evidencias/reqlivo-v0.3.0/ui/ui-acceptance.txt), [capturas](../../evidencias/reqlivo-v0.3.0/ui/), [demonstração](../../evidencias/reqlivo-v0.3.0/demo-cli.txt) e [migração](../../evidencias/reqlivo-v0.3.0/migracao-cli.txt). Os testes automatizados novos cobrem rascunhos, gerações, conflitos, lixeira, migração e a rota IPC de recuperação. O workflow remoto passou em `ubuntu-22.04` e `windows-latest` na [pré-validação](https://github.com/Andre-Ricardo/reqlivo/actions/runs/40542757635) e na [publicação da tag v0.3.0](https://github.com/Andre-Ricardo/reqlivo/actions/runs/40544605429); a release contém `.deb`, `.AppImage`, `.exe` e `SHA256SUMS`.
 
-**Observado em execução na preparação da 0.4.0 (Linux):** 110 testes aprovados em `cargo test --locked` e no workspace; `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `node --check`, `python3 -m py_compile`, `scripts/check-version.py` e `git diff --check` passaram. O build de release `reqlivo-desktop` foi gerado. O harness headless passou 12/12 fluxos, incluindo S-01 para a renderização incremental; ele não exercita o `Channel` da WebView real. O caso D-12 foi adicionado ao roteiro de desktop, mas **não foi executado** porque `WebKitWebDriver` não está instalado no ambiente. Não há workflow remoto, instalador ou release 0.4.0. Evidências: [checks](../../evidencias/reqlivo-v0.4.0/checks.txt), [UI headless](../../evidencias/reqlivo-v0.4.0/ui/ui-acceptance.txt) e [capturas](../../evidencias/reqlivo-v0.4.0/ui/).
+**Observado em execução na 0.4.0 (Linux e workflow remoto):** 110 testes aprovados em `cargo test --locked` e no workspace; `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `node --check`, `python3 -m py_compile`, `scripts/check-version.py` e `git diff --check` passaram. O build de release `reqlivo-desktop` foi gerado. O harness headless passou 12/12 fluxos, incluindo S-01 para a renderização incremental; ele não exercita o `Channel` da WebView real. O caso D-12 foi adicionado ao roteiro de desktop, mas **não foi executado** porque `WebKitWebDriver` não está instalado no ambiente. O workflow remoto passou em `ubuntu-22.04` e `windows-latest` na [execução da tag v0.4.0](https://github.com/Andre-Ricardo/reqlivo/actions/runs/41372772358) e publicou os três instaladores e o `SHA256SUMS` na [release v0.4.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0). Evidências: [checks](../../evidencias/reqlivo-v0.4.0/checks.txt), [UI headless](../../evidencias/reqlivo-v0.4.0/ui/ui-acceptance.txt), [capturas](../../evidencias/reqlivo-v0.4.0/ui/) e [publicação](../../evidencias/reqlivo-v0.4.0/release.txt).
 
 ![Aplicativo Tauri no Linux com a coleção sintética](assets/reqlivo-desktop-linux.png)
 
@@ -125,7 +125,7 @@ node scripts/desktop-acceptance.mjs
 
 A execução de 2026-10-27 usou Ubuntu 26.04.1, `tauri-driver` 2.0.6, WebKitWebDriver 2.52.6 e Xvfb `:99` (1600×1000×24, sem gerenciador de janelas), com o binário SHA-256 `a34ded160203dcd5a27cfadc57f19e5ee491b80e38eecff652f414cb52e98919`. Resultado: **11/11 casos aprovados** (D-01 a D-11), sem falhas. O helper [x11-dialog-ok.py](../scripts/x11-dialog-ok.py) clica no “OK” dos diálogos nativos GTK via X11/XTest; ele é ferramenta de teste e não substitui uma auditoria de acessibilidade.
 
-Para a 0.4.0, o script inclui **D-12 — visualização incremental de resposta HTTP**, com o endpoint sintético `/stream`. O caso verifica a prévia parcial, o contador de bytes, o botão de cancelamento ativo e a substituição pela resposta final. Ele **não foi executado** nesta preparação porque `WebKitWebDriver` não está instalado/localizado no ambiente; `tauri-driver` existe, mas sozinho não inicia a sessão. A execução de 11/11 acima é histórica da 0.3.0 e não cobre o recurso novo.
+Para a 0.4.0, o script inclui **D-12 — visualização incremental de resposta HTTP**, com o endpoint sintético `/stream`. O caso verifica a prévia parcial, o contador de bytes, o botão de cancelamento ativo e a substituição pela resposta final. Ele **não foi executado** porque `WebKitWebDriver` não está instalado/localizado no ambiente; `tauri-driver` existe, mas sozinho não inicia a sessão. A execução de 11/11 acima é histórica da 0.3.0 e não cobre o recurso novo. A release 0.4.0 foi publicada com essa lacuna explicitada.
 
 Evidências da 0.3.0: [relatório](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.txt), [JSON](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.json) e [capturas](../../evidencias/reqlivo-v0.3.0/desktop/).
 

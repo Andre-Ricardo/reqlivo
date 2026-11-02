@@ -4,7 +4,7 @@ title: Notas da versão 0.4.0
 
 # Reqlivo 0.4.0 — resposta incremental no envio interativo
 
-**Estado: implementação local preparada em 2026-11-01; não publicada.** A [release 0.3.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) continua sendo a última publicada, com instaladores Linux/Windows e `SHA256SUMS`. Não existe tag `v0.4.0`, execução remota do workflow, instalador 0.4.0 nem artefato público desta versão. Build local e testes aprovados não equivalem a release publicada.
+**Estado: publicada em 2026-11-02 na tag `v0.4.0`.** A [release 0.4.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0) contém instaladores Linux/Windows e `SHA256SUMS`. O workflow remoto passou em `ubuntu-22.04` e `windows-latest` e publicou os assets listados abaixo. A validação manual no Windows, a instalação limpa e a auditoria com leitor de tela continuam pendentes; a publicação não altera essas lacunas.
 
 ## Escopo entregue
 
@@ -52,6 +52,23 @@ Os contratos anteriores foram preservados por wrappers aditivos:
 - Coleções, rascunhos, lixeira, backups, importações e exportações da 0.3.0 continuam legíveis.
 - A CLI e os contratos públicos do runner não mudam.
 
+## Publicação remota
+
+- Tag anotada `v0.4.0` no commit `324af41` (`Implementa resposta incremental na 0.4.0`).
+- Release publicada em 2026-11-02T01:40:48Z, não draft e não prerelease.
+- Workflow [Desktop e releases — run 41372772358](https://github.com/Andre-Ricardo/reqlivo/actions/runs/41372772358) aprovado nos jobs `ubuntu-22.04` e `windows-latest`.
+- Push da `main`: [run 41372761841](https://github.com/Andre-Ricardo/reqlivo/actions/runs/41372761841), também aprovado.
+- Release: [v0.4.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0).
+
+| Asset | Bytes | SHA-256 |
+|---|---:|---|
+| `Reqlivo_0.4.0_amd64.AppImage` | 85.187.064 | `7898f785fb41fdb293f02a6a7f80f0a6518962a4610c3f7c6db5a636b7f1a026` |
+| `Reqlivo_0.4.0_amd64.deb` | 7.282.614 | `debe9014527c508d99a7f05cdf362b3f5a91d08b48d8e87feda25f73b8bd38e2` |
+| `Reqlivo_0.4.0_x64-setup.exe` | 5.247.061 | `65011895d9ba22c3caec582359b4db32702cc6aeda73f69f85855926fed63c26` |
+| `SHA256SUMS` | 279 | — |
+
+Os instaladores foram gerados e publicados pelo workflow, mas não foram instalados manualmente em máquinas limpas nesta versão.
+
 ## Validação executada
 
 Execução local em Linux x86_64, em 2026-11-01:
@@ -68,7 +85,7 @@ Execução local em Linux x86_64, em 2026-11-01:
 - O harness de interface em Chrome headless passou **12/12** fluxos, incluindo o novo S-01, que renderiza headers e blocos, preserva UTF-8 dividido, mostra testes pendentes e substitui a prévia pela resposta final. Esse caso exercita o renderer no navegador; ele não substitui a validação do `Channel` na WebView real.
 - O caso **D-12** foi adicionado ao roteiro de desktop real, mas **não foi executado**: o ambiente não possui `WebKitWebDriver` instalado/localizado. O `tauri-driver` está presente, porém sem o driver WebKit o `desktop-acceptance.mjs` não inicia a sessão.
 
-Evidências locais fora deste repositório: [UI headless](../../evidencias/reqlivo-v0.4.0/ui/ui-acceptance.txt), [capturas](../../evidencias/reqlivo-v0.4.0/ui/) e [checks](../../evidencias/reqlivo-v0.4.0/checks.txt).
+Evidências locais fora deste repositório: [UI headless](../../evidencias/reqlivo-v0.4.0/ui/ui-acceptance.txt), [capturas](../../evidencias/reqlivo-v0.4.0/ui/), [checks](../../evidencias/reqlivo-v0.4.0/checks.txt) e [publicação](../../evidencias/reqlivo-v0.4.0/release.txt).
 
 ## Limitações restantes
 
@@ -77,4 +94,4 @@ Evidências locais fora deste repositório: [UI headless](../../evidencias/reqli
 - Corpos binários mostram apenas o indicador de recebimento durante o stream; a prévia base64 continua sendo montada a partir da resposta final.
 - Os eventos são agrupados em até 64 KiB ou 50 ms. A cadência real depende do servidor, da rede e do tamanho dos blocos entregues pelo `reqwest`.
 - A prévia parcial não executa scripts de pós-resposta, asserções ou testes; eles só rodam quando a resposta termina.
-- A publicação remota, os instaladores 0.4.0, a validação no Windows, a instalação limpa e a auditoria com leitor de tela não foram executados.
+- A validação manual no Windows, a instalação limpa e a auditoria com leitor de tela não foram executadas. Os instaladores 0.4.0 foram gerados pelo workflow e publicados, mas não foram instalados manualmente em máquinas limpas.

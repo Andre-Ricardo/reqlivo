@@ -87,7 +87,7 @@ O Reqlivo está em nível **MVP funcional**. As limitações abaixo são intenci
 
 ## Próximos marcos sugeridos
 
-1. Executar D-12 no desktop real e validar a 0.4.0 no Windows; a matriz automatizada Linux em WebView real cobriu 11 fluxos na 0.3.0, mas não o progresso incremental. Faltam também instalação limpa e auditoria com leitor de tela/WCAG.
+1. Executar D-12 no desktop real e validar a 0.4.0 no Windows; a 0.4.0 foi publicada em 2026-11-02, mas a matriz automatizada Linux em WebView real cobriu 11 fluxos na 0.3.0 e não o progresso incremental. Faltam também instalação limpa e auditoria com leitor de tela/WCAG.
 2. Benchmark de reconciliação com 1.000 requisições executado (~12–13 ms por `changes`); decidir se um watcher nativo é necessário. O polling atual atende ao prazo de três segundos nesta medição.
 3. Levar o progresso de resposta ao runner/CLI e adicionar progresso de upload.
 4. OAuth2, certificados e proxy.

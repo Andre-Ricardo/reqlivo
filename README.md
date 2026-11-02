@@ -7,7 +7,7 @@ Cliente de APIs **local-first**, sem conta e baseado em arquivos. O Reqlivo lê 
 
 [Documentação](https://andre-ricardo.github.io/reqlivo/) · [Contribuir](CONTRIBUTING.md) · [Reportar problema](https://github.com/Andre-Ricardo/reqlivo/issues)
 
-> Estado atual: **MVP funcional com respostas incrementais (0.4.0 em preparação local)**. O escopo implementado e as lacunas conhecidas estão em [docs/mvp.md](docs/mvp.md) e [docs/limitacoes.md](docs/limitacoes.md). A [release 0.3.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) continua sendo a última publicada com instaladores Linux/Windows e `SHA256SUMS`; a 0.4.0 ainda não possui tag nem artefatos públicos. A matriz manual no Windows, a instalação limpa e a auditoria com leitor de tela seguem pendentes. Detalhes em [docs/release-0.4.0.md](docs/release-0.4.0.md).
+> Estado atual: **MVP funcional com respostas incrementais (0.4.0 publicada)**. O escopo implementado e as lacunas conhecidas estão em [docs/mvp.md](docs/mvp.md) e [docs/limitacoes.md](docs/limitacoes.md). A [release 0.4.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0) foi publicada em 2026-11-02 na tag `v0.4.0`, com instaladores Linux/Windows e `SHA256SUMS`; a 0.3.0 permanece como release anterior. A matriz manual no Windows, a instalação limpa e a auditoria com leitor de tela seguem pendentes. Detalhes em [docs/release-0.4.0.md](docs/release-0.4.0.md).
 
 ## O que está pronto
 

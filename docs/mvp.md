@@ -106,7 +106,7 @@ A suíte do núcleo cobre:
 
 O script [desktop-acceptance.mjs](../scripts/desktop-acceptance.mjs) executa o binário de release em WebKitGTK real, via `tauri-driver`, com coleções temporárias e servidor sintético. Em 2026-10-27, os 11 casos D-01 a D-11 passaram (HTTP 200/404, autosave e reinício, guardião, alteração externa/comparação, YAML inválido, lixeira, manifesto, cursor antigo, foco/Tab/Escape, cancelamento e migração/rollback). O benchmark de 1.000 requisições mediu `changes` em ~12–13 ms, abertura/recarga em ~137–143 ms e snapshot/tree abaixo de 1 ms. Evidências: [desktop](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.txt) e [benchmark](../../evidencias/reqlivo-v0.3.0/bench-reconciliacao.md). Isso não cobre Windows, leitor de tela/WCAG, instalação limpa, seleção de pasta por diálogo nativo, importação/exportação por diálogo nem fechamento com rascunho.
 
-Para a 0.4.0, o caso D-12 de resposta incremental foi adicionado ao mesmo script, mas **não foi executado**: o ambiente local não possui `WebKitWebDriver`. A validação da versão ficou restrita ao núcleo/IPC, ao build de release e ao renderer no Chrome headless (S-01). Consulte as [notas da 0.4.0](release-0.4.0.md).
+Para a 0.4.0, o caso D-12 de resposta incremental foi adicionado ao mesmo script, mas **não foi executado**: o ambiente local não possui `WebKitWebDriver`. A validação da versão ficou restrita ao núcleo/IPC, ao build de release e ao renderer no Chrome headless (S-01). A release foi publicada em 2026-11-02 na tag `v0.4.0`, com instaladores Linux/Windows e `SHA256SUMS`; o workflow remoto passou em `ubuntu-22.04` e `windows-latest`. Consulte as [notas da 0.4.0](release-0.4.0.md).
 
 ## Validação manual da demonstração
 
@@ -127,7 +127,7 @@ Para a 0.4.0, o caso D-12 de resposta incremental foi adicionado ao mesmo script
 ## Próximos passos sugeridos
 
 1. Executar D-12 no desktop real assim que `WebKitWebDriver` estiver disponível e validar a 0.4.0 no Windows; a matriz D-01 a D-11 da 0.3.0 continua sendo a última execução completa em WebView real.
-2. Executar a matriz manual no Windows e os itens nativos restantes no Linux (seleção de pasta, importação/exportação por diálogo e fechamento com rascunho); a 0.4.0 ainda não tem instaladores publicados.
+2. Executar a matriz manual no Windows e os itens nativos restantes no Linux (seleção de pasta, importação/exportação por diálogo e fechamento com rascunho); a 0.4.0 já tem instaladores publicados, mas não houve instalação manual em máquina limpa.
 3. O benchmark de 1.000 requisições foi executado; decidir se um watcher nativo é necessário. O polling atual mediu ~12–13 ms por consulta e atende ao prazo de três segundos nesta medição.
 4. Levar o progresso de resposta ao runner/CLI e adicionar progresso de upload (AC-21).
 5. Ampliar importação (OpenAPI/HAR) e tradução de scripts Postman.
