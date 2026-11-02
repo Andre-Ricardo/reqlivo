@@ -117,9 +117,10 @@ function toast(message, kind = 'ok', timeout = 4200) {
 
 async function api(path, options = {}) {
   if (!window.__TAURI__) throw new Error('Abra o Reqlivo pelo aplicativo desktop.');
-  const { status, data } = await window.__TAURI__.core.invoke('api_request', {
-    path, method: options.method || 'GET', body: options.body ?? null,
-  });
+  const command = options.onProgress ? 'api_request_with_progress' : 'api_request';
+  const args = { path, method: options.method || 'GET', body: options.body ?? null };
+  if (options.onProgress) args.onProgress = options.onProgress;
+  const { status, data } = await window.__TAURI__.core.invoke(command, args);
   if (status < 200 || status >= 300) {
     const info = data && data.error ? data.error : null;
     const error = new Error(info ? info.message : `${status}: ${data || 'operação recusada'}`);
@@ -1578,39 +1579,62 @@ async function saveCurrent() {
 }
 
 async function sendCurrent() {
-  if (!state.current) return;
+  if (!state.current || state.sendId) return;
   if (!state.current.request.http.url?.trim()) {
     toast('Informe a URL antes de enviar.', 'error');
     return;
   }
   const sendButton = $('#sendBtn');
   const cancelButton = $('#cancelSendBtn');
+  const sendId = makeSendId();
+  const requestId = state.current.id;
+  const Channel = window.__TAURI__?.core?.Channel;
+  const channel = Channel ? new Channel() : null;
+  const progress = { response: null, decoder: null };
+  let settled = false;
+  if (channel) {
+    channel.onmessage = (event) => {
+      if (!settled && state.sendId === sendId && state.current?.id === requestId) {
+        renderResponseProgress(event, progress);
+      }
+    };
+  }
   sendButton.disabled = true;
   sendButton.textContent = 'Enviando…';
   cancelButton.hidden = false;
-  state.sendId = makeSendId();
+  state.sendId = sendId;
+  renderResponsePlaceholder();
+  $('#responseStatus').textContent = 'aguardando resposta';
   try {
     const data = await api('/api/send', {
       method: 'POST',
+      onProgress: channel,
       body: {
-        sendId: state.sendId,
-        requestId: state.current.id,
+        sendId,
+        requestId,
         request: state.current.request,
         environment: state.environment || null,
       },
     });
-    renderResponse(data.run, data.response);
-    if (data.run.status === 'error' || data.run.status === 'failed' || data.run.status === 'cancelled') {
-      const detail = data.run.error?.message || data.run.tests?.find((test) => !test.passed)?.message;
-      toast(detail || 'A requisição não passou.', 'warn', 6000);
+    settled = true;
+    if (channel) channel.onmessage = () => {};
+    if (state.current?.id === requestId) {
+      renderResponse(data.run, data.response);
+      if (data.run.status === 'error' || data.run.status === 'failed' || data.run.status === 'cancelled') {
+        const detail = data.run.error?.message || data.run.tests?.find((test) => !test.passed)?.message;
+        toast(detail || 'A requisição não passou.', 'warn', 6000);
+      }
     }
   } catch (error) {
-    toast(error.message, 'error', 7000);
+    settled = true;
+    if (state.current?.id === requestId) toast(error.message, 'error', 7000);
   } finally {
-    sendButton.disabled = false;
-    sendButton.textContent = 'Enviar';
-    cancelButton.hidden = true;
-    state.sendId = null;
+    if (state.sendId === sendId) {
+      sendButton.disabled = false;
+      sendButton.textContent = 'Enviar';
+      cancelButton.hidden = true;
+      state.sendId = null;
+    }
   }
 }
 
@@ -2013,6 +2037,82 @@ function renderAssertions() {
 
 /* ----------------------------- Resposta -------------------------------- */
 
+function isTextualContentType(contentType) {
+  if (!contentType) return true;
+  const value = contentType.toLowerCase();
+  return value.startsWith('text/')
+    || value.includes('json')
+    || value.includes('xml')
+    || value.includes('javascript')
+    || value.includes('x-www-form-urlencoded')
+    || value.includes('graphql')
+    || value.includes('yaml')
+    || value.includes('csv')
+    || value.includes('event-stream');
+}
+
+function decodeProgressBytes(base64) {
+  const binary = atob(base64 || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function renderResponseProgressMeta(response) {
+  const parts = ['recebendo', `${response.size_bytes} bytes`];
+  if (response.content_type) parts.push(response.content_type);
+  if (response.truncated) parts.push('resposta truncada');
+  if (response.redirected) {
+    parts.push('redirecionada');
+    if (response.final_url) parts.push(`final: ${response.final_url}`);
+  }
+  $('#responseMeta').textContent = parts.join(' · ');
+}
+
+function renderResponseProgress(event, progress) {
+  if (!event || typeof event !== 'object') return;
+  if (event.event === 'headers') {
+    const data = event.data || {};
+    const textual = isTextualContentType(data.content_type);
+    progress.decoder = textual ? new TextDecoder('utf-8') : null;
+    progress.response = {
+      ...data,
+      body_text: textual ? '' : null,
+      body_base64: null,
+      is_binary: !textual,
+      size_bytes: 0,
+      truncated: false,
+      time_ms: 0,
+    };
+    state.response = {
+      run: { status: 'receiving', tests: [], logs: [], duration_ms: 0 },
+      response: progress.response,
+      partial: true,
+    };
+    const status = $('#responseStatus');
+    status.textContent = `${data.status || ''} ${data.status_text || ''}`.trim() || 'recebendo';
+    status.className = `status-pill ${data.status >= 200 && data.status < 400 ? 'status-ok' : data.status < 500 ? 'status-warn' : 'status-error'}`;
+    renderResponseProgressMeta(progress.response);
+    renderResponseTabs();
+    return;
+  }
+  if (event.event !== 'chunk' || !progress.response) return;
+  const data = event.data || {};
+  const bytes = decodeProgressBytes(data.base64);
+  const decoded = progress.decoder ? progress.decoder.decode(bytes, { stream: true }) : '';
+  progress.response.size_bytes = data.size_bytes || 0;
+  progress.response.truncated = Boolean(data.truncated);
+  if (progress.decoder) progress.response.body_text += decoded;
+  renderResponseProgressMeta(progress.response);
+  if (state.responseTab === 'body' && decoded) {
+    const container = $('#responseStreamText');
+    if (container) container.append(document.createTextNode(decoded));
+  }
+  if (state.responseTab === 'body' && data.truncated && !$('#responseStreamTruncated')) {
+    $('#responseBody').prepend(node('p', { id: 'responseStreamTruncated', class: 'warn-text' }, 'A resposta excedeu o limite configurado e foi truncada.'));
+  }
+}
+
 function renderResponsePlaceholder() {
   state.response = null;
   $('#responseStatus').textContent = 'sem resposta';
@@ -2079,6 +2179,18 @@ function prettyJson(text) {
 }
 
 function renderResponseBody(container, run, response) {
+  if (state.response?.partial && response) {
+    container.append(node('p', { class: 'muted', id: 'responseStreamNotice' }, 'Resposta parcial; testes e logs serão processados ao concluir.'));
+    if (response.truncated) {
+      container.append(node('p', { id: 'responseStreamTruncated', class: 'warn-text' }, 'A resposta excedeu o limite configurado e foi truncada.'));
+    }
+    if (response.body_text !== null && response.body_text !== undefined) {
+      container.append(node('pre', { id: 'responseStreamText' }, response.body_text));
+    } else {
+      container.append(node('p', { class: 'muted' }, `Recebendo corpo binário (${response.content_type || 'tipo desconhecido'}).`));
+    }
+    return;
+  }
   if (run.error && !response) {
     container.append(node('div', { class: 'report-box' },
       node('h3', {}, `Erro ${run.error.code || ''}`.trim()),
@@ -2144,6 +2256,10 @@ function renderResponseHeaders(container, response) {
 }
 
 function renderResponseTests(container, run) {
+  if (state.response?.partial) {
+    container.append(node('p', { class: 'muted' }, 'Os testes e as asserções serão executados quando a resposta terminar.'));
+    return;
+  }
   const tests = run.tests || [];
   if (!tests.length) {
     container.append(node('p', { class: 'muted' }, 'Nenhum teste ou asserção executado. A requisição é classificada como executada, não como aprovada.'));
@@ -2165,6 +2281,10 @@ function renderResponseTests(container, run) {
 }
 
 function renderResponseLogs(container, run) {
+  if (state.response?.partial) {
+    container.append(node('p', { class: 'muted' }, 'Os logs de pós-resposta e testes serão exibidos quando a execução terminar.'));
+    return;
+  }
   const logs = run.logs || [];
   if (!logs.length) {
     container.append(node('p', { class: 'muted' }, 'Nenhum log de script.'));

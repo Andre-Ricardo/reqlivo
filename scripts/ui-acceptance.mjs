@@ -15,7 +15,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HARNESS = path.join(REPO, 'target/debug/examples/ui_harness');
 const CHROME = process.env.CHROME || 'google-chrome';
 const EVIDENCE =
-  process.env.UI_EVIDENCE || path.resolve(REPO, '../evidencias/reqlivo-v0.3.0/ui');
+  process.env.UI_EVIDENCE || path.resolve(REPO, '../evidencias/reqlivo-v0.4.0/ui');
 const DEMO = path.join(REPO, 'examples/demo');
 const ECHO = 'req_4a2b3c4d5e6f7081';
 const STATUS = 'req_5b3c4d5e6f708192';
@@ -956,6 +956,92 @@ async function caseG05(env) {
   await page.screenshot('G-05-foco-e-escape');
 }
 
+async function caseS01(env) {
+  const { page, base } = env;
+  await page.navigate(`${base}/`);
+  await page.waitForApp();
+  await page.selectRequest(ECHO);
+  await page.waitFor("document.querySelector('#url').value.includes('/echo')");
+  const result = await page.evaluate(`(() => {
+    state.responseTab = 'body';
+    renderResponsePlaceholder();
+    const progress = { response: null, decoder: null };
+    renderResponseProgress({
+      event: 'headers',
+      data: {
+        status: 200,
+        status_text: 'OK',
+        headers: [['content-type', 'text/plain; charset=utf-8']],
+        declared_size: 34,
+        final_url: 'http://127.0.0.1:18080/stream',
+        requested_url: 'http://127.0.0.1:18080/stream',
+        content_type: 'text/plain; charset=utf-8',
+        redirected: false,
+      },
+    }, progress);
+    const first = btoa('primeiro: ola\\nsegundo: ');
+    renderResponseProgress({
+      event: 'chunk',
+      data: { base64: first, size_bytes: 22, truncated: false },
+    }, progress);
+    const partial = {
+      text: document.querySelector('#responseStreamText')?.textContent || '',
+      meta: document.querySelector('#responseMeta')?.textContent || '',
+      notice: Boolean(document.querySelector('#responseStreamNotice')),
+    };
+    state.responseTab = 'tests';
+    renderResponseTabs();
+    const testsPending = (document.querySelector('#responseBody')?.textContent || '')
+      .includes('quando a resposta terminar');
+    state.responseTab = 'body';
+    renderResponseTabs();
+    const emojiFirst = btoa(String.fromCharCode(0xF0, 0x9F));
+    const emojiLast = btoa(String.fromCharCode(0x99, 0x82));
+    renderResponseProgress({
+      event: 'chunk',
+      data: { base64: emojiFirst, size_bytes: 24, truncated: false },
+    }, progress);
+    renderResponseProgress({
+      event: 'chunk',
+      data: { base64: emojiLast, size_bytes: 26, truncated: false },
+    }, progress);
+    const afterUtf8 = document.querySelector('#responseStreamText')?.textContent || '';
+    renderResponse({ status: 'executed', tests: [], logs: [], duration_ms: 321 }, {
+      status: 200,
+      status_text: 'OK',
+      headers: [['content-type', 'text/plain; charset=utf-8']],
+      body_text: 'final completo',
+      body_base64: null,
+      is_binary: false,
+      size_bytes: 14,
+      truncated: false,
+      time_ms: 321,
+      content_type: 'text/plain; charset=utf-8',
+      final_url: 'http://127.0.0.1:18080/stream',
+      requested_url: 'http://127.0.0.1:18080/stream',
+      redirected: false,
+      declared_size: 14,
+    });
+    return {
+      partial,
+      testsPending,
+      afterUtf8,
+      finalText: document.querySelector('#responseBody')?.textContent || '',
+      noticeAfter: Boolean(document.querySelector('#responseStreamNotice')),
+      metaAfter: document.querySelector('#responseMeta')?.textContent || '',
+    };
+  })()`);
+  assert(result.partial.text.includes('primeiro: ola'), 'primeiro chunk renderizado');
+  assert(result.partial.meta.includes('recebendo'), 'estado incremental visível');
+  assert(result.partial.notice, 'prévia identificada como parcial');
+  assert(result.testsPending, 'testes pendentes durante o recebimento');
+  assert(result.afterUtf8.includes('segundo: 🙂'), 'UTF-8 dividido entre chunks preservado');
+  assert(!result.noticeAfter, 'prévia parcial removida ao concluir');
+  assert(result.finalText.includes('final completo'), 'resposta final substitui a prévia');
+  assert(!result.metaAfter.includes('recebendo'), 'metadados finais substituem o contador incremental');
+  await page.screenshot('S-01-renderizacao-incremental');
+}
+
 // ---------------------------------------------------------------------------
 // Execução
 // ---------------------------------------------------------------------------
@@ -972,6 +1058,7 @@ const CASES = [
   ['E-08', 'renomear mantendo ID e duplicar ID', caseE08],
   ['E-09', 'manifesto alterado durante edição', caseE09],
   ['G-05', 'foco, teclado e anúncios', caseG05],
+  ['S-01', 'renderização incremental e resposta final', caseS01],
 ];
 
 async function main() {

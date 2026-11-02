@@ -8,7 +8,7 @@ O **Reqlivo** é um cliente de APIs open source que funciona localmente, sem cri
 
 Inspirado no [Insomnia](https://insomnia.rest/) e no [Bruno](https://www.usebruno.com/). Projeto independente, sem afiliação com esses produtos.
 
-> **MVP funcional com persistência recuperável (0.3.0):** HTTP, ambientes, autenticação, scripts, testes, importação/exportação, rascunhos, lixeira e migração com rollback. Consulte as [limitações](limitacoes.md) para conhecer o escopo atual.
+> **MVP funcional com persistência recuperável e resposta incremental (0.4.0 em preparação local):** HTTP, ambientes, autenticação, scripts, testes, importação/exportação, rascunhos, lixeira, migração com rollback e prévia de resposta durante o envio. A 0.3.0 continua sendo a última release publicada; a 0.4.0 ainda não tem tag nem instaladores públicos. Consulte as [limitações](limitacoes.md) para conhecer o escopo atual.
 
 ## Comece em poucos comandos
 
@@ -32,6 +32,7 @@ O aplicativo abre uma janela nativa. Consulte [desktop e releases](desktop.md) p
 | [Uso](uso.md) | Instalação, interface, CLI, ambientes e execução. |
 | [Formato da coleção](formato.md) | YAML, variáveis, autenticação, scripts e segredos. |
 | [Escopo do MVP](mvp.md) | Funcionalidades implementadas e critérios de aceite. |
+| [Notas da 0.4.0](release-0.4.0.md) | Resposta incremental, contratos, validação executada e limites. |
 | [Notas da 0.3.0](release-0.3.0.md) | Funcionalidades entregues, migração, compatibilidade e limites. |
 | [Validação da 0.3.0](proxima-release/resultado-validacao.md) | Cenários executados e pendências por critério. |
 | [Limitações](limitacoes.md) | Compatibilidade, restrições e próximos passos. |
@@ -58,6 +59,7 @@ A demonstração usa somente dados sintéticos e um servidor HTTP em loopback. O
 
 - Coleções em **OpenCollection 1.0.0**, com extensões do Reqlivo, prontas para versionar.
 - HTTP com parâmetros, headers, vários tipos de corpo e autenticação Basic, Bearer ou API key.
+- Prévia incremental de headers e corpo no envio interativo, com UTF-8 preservado entre blocos e resposta final autoritativa.
 - Ambientes e variáveis com herança, scripts síncronos e asserções declarativas.
 - Importação/exportação de cURL, Postman e OpenCollection, com limites descritos nos guias.
 - Referências de segredos por variáveis do processo e mascaramento de valores conhecidos.

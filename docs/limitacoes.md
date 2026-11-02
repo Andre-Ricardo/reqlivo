@@ -51,7 +51,8 @@ O Reqlivo está em nível **MVP funcional**. As limitações abaixo são intenci
 - A árvore, os diálogos e os atalhos principais são acessíveis por teclado. O harness headless audita foco inicial, Tab, Escape e anúncios `aria-live`; a matriz D-01 a D-11, em WebView real no Linux, cobre foco inicial, Tab e Escape. Não há auditoria com leitor de tela real, conformidade WCAG completa nem cobertura nativa de seleção de pasta, importação/exportação por diálogo e fechamento com rascunho.
 - Tema escuro fixo; temas avançados estão fora do MVP.
 - Sem i18n: textos em português.
-- Respostas grandes são limitadas/truncadas; não há streaming visual incremental.
+- Respostas grandes são limitadas/truncadas. O envio interativo exibe headers e corpo incrementalmente, mas o runner e a CLI continuam bufferizados. Os eventos são agrupados em até 64 KiB ou 50 ms, e a cadência depende do servidor/rede.
+- Corpos binários não têm prévia incremental; durante o recebimento aparece apenas o indicador de tipo, e a prévia base64 é montada no fim.
 - Upload multipart lê arquivos locais no momento da execução, sem barra de progresso.
 
 ## Runner e relatórios
@@ -86,8 +87,8 @@ O Reqlivo está em nível **MVP funcional**. As limitações abaixo são intenci
 
 ## Próximos marcos sugeridos
 
-1. Validação manual da 0.3.0 no Windows e dos itens nativos restantes no Linux; a matriz automatizada Linux em WebView real já cobriu 11 fluxos. Faltam instalação limpa e auditoria com leitor de tela/WCAG.
+1. Executar D-12 no desktop real e validar a 0.4.0 no Windows; a matriz automatizada Linux em WebView real cobriu 11 fluxos na 0.3.0, mas não o progresso incremental. Faltam também instalação limpa e auditoria com leitor de tela/WCAG.
 2. Benchmark de reconciliação com 1.000 requisições executado (~12–13 ms por `changes`); decidir se um watcher nativo é necessário. O polling atual atende ao prazo de três segundos nesta medição.
-3. Streaming de resposta e upload.
+3. Levar o progresso de resposta ao runner/CLI e adicionar progresso de upload.
 4. OAuth2, certificados e proxy.
 5. Expansão de importação/interoperabilidade e tradução de scripts.

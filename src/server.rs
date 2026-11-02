@@ -14,7 +14,7 @@ use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
@@ -1079,6 +1079,7 @@ struct SendResponse {
 
 async fn send(
     State(state): State<AppState>,
+    progress: Option<Extension<crate::transport::ResponseProgressSink>>,
     Json(body): Json<SendBody>,
 ) -> ApiResult<SendResponse> {
     let (store, request) = {
@@ -1112,7 +1113,7 @@ async fn send(
         }
         tokens.insert(send_id.clone(), token.clone());
     }
-    let outcome = runner::execute_single(
+    let outcome = runner::execute_single_with_progress(
         &store,
         &body.request_id,
         &request,
@@ -1121,6 +1122,7 @@ async fn send(
             cookie_jar: state.cookie_jar.clone(),
             cancellation: Some(token.clone()),
         },
+        progress.map(|Extension(sink)| sink),
     )
     .await;
     state.tokens.lock().await.remove(&send_id);

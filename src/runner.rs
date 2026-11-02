@@ -6,7 +6,7 @@ use crate::model::{RequestFile, ScriptPhase};
 use crate::redact::{redact_headers, redact_text};
 use crate::scripts::{ScriptLog, ScriptRuntime, apply_request_patch};
 use crate::store::CollectionStore;
-use crate::transport::{self, HttpResponse, TransportOptions};
+use crate::transport::{self, HttpResponse, ResponseProgressSink, TransportOptions};
 use crate::variables::{EffectiveVariable, Resolver};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -190,7 +190,18 @@ pub async fn execute_request(
     request_id: &str,
     request: &RequestFile,
     options: ExecuteOptions,
+    runtime: BTreeMap<String, String>,
+) -> Result<ExecutionOutcome> {
+    execute_request_with_progress(store, request_id, request, options, runtime, None).await
+}
+
+pub async fn execute_request_with_progress(
+    store: &CollectionStore,
+    request_id: &str,
+    request: &RequestFile,
+    options: ExecuteOptions,
     mut runtime: BTreeMap<String, String>,
+    progress: Option<ResponseProgressSink>,
 ) -> Result<ExecutionOutcome> {
     let started = Instant::now();
     let started_at = Utc::now();
@@ -276,7 +287,9 @@ pub async fn execute_request(
                     cookie_jar: options.cookie_jar.clone(),
                     cancellation: options.cancellation.clone(),
                 };
-                match transport::send(prepared, transport_options).await {
+                match transport::send_with_progress(prepared, transport_options, progress.clone())
+                    .await
+                {
                     Ok(http_response) => {
                         response = Some(http_response);
                     }
@@ -618,6 +631,27 @@ pub async fn execute_single(
         options.environment = store.default_environment();
     }
     execute_request(store, request_id, request, options, BTreeMap::new()).await
+}
+
+pub async fn execute_single_with_progress(
+    store: &CollectionStore,
+    request_id: &str,
+    request: &RequestFile,
+    mut options: ExecuteOptions,
+    progress: Option<ResponseProgressSink>,
+) -> Result<ExecutionOutcome> {
+    if options.environment.is_none() {
+        options.environment = store.default_environment();
+    }
+    execute_request_with_progress(
+        store,
+        request_id,
+        request,
+        options,
+        BTreeMap::new(),
+        progress,
+    )
+    .await
 }
 
 #[cfg(test)]

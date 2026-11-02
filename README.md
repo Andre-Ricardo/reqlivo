@@ -7,13 +7,14 @@ Cliente de APIs **local-first**, sem conta e baseado em arquivos. O Reqlivo lê 
 
 [Documentação](https://andre-ricardo.github.io/reqlivo/) · [Contribuir](CONTRIBUTING.md) · [Reportar problema](https://github.com/Andre-Ricardo/reqlivo/issues)
 
-> Estado atual: **MVP funcional com persistência e edição recuperável (0.3.0)**. O escopo implementado e as lacunas conhecidas estão em [docs/mvp.md](docs/mvp.md) e [docs/limitacoes.md](docs/limitacoes.md). A [release 0.3.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) está publicada com instaladores Linux/Windows e `SHA256SUMS`; a validação automatizada Linux/Windows passou, e uma matriz de 11 casos no desktop real (Linux/WebKitGTK) mais o benchmark de 1.000 requisições foram executados. A matriz manual no Windows, a instalação limpa e a auditoria com leitor de tela seguem pendentes. Detalhes em [docs/proxima-release/resultado-validacao.md](docs/proxima-release/resultado-validacao.md).
+> Estado atual: **MVP funcional com respostas incrementais (0.4.0 em preparação local)**. O escopo implementado e as lacunas conhecidas estão em [docs/mvp.md](docs/mvp.md) e [docs/limitacoes.md](docs/limitacoes.md). A [release 0.3.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) continua sendo a última publicada com instaladores Linux/Windows e `SHA256SUMS`; a 0.4.0 ainda não possui tag nem artefatos públicos. A matriz manual no Windows, a instalação limpa e a auditoria com leitor de tela seguem pendentes. Detalhes em [docs/release-0.4.0.md](docs/release-0.4.0.md).
 
 ## O que está pronto
 
 - Projeto local com coleção, pastas, requisições, ambientes e configurações.
 - HTTP com métodos, query/path params, headers, corpos JSON/texto/XML/SPARQL, formulário e multipart.
 - Metadados de resposta: status, headers, corpo, tempo, tamanho, URL final, redirecionamento e truncamento.
+- Resposta incremental no envio interativo: headers e corpo aparecem durante a leitura, com contador de bytes, preservação de UTF-8 entre chunks e substituição pela resposta final validada.
 - Variáveis com precedência explícita: runtime → requisição → pasta → ambiente (pai→filho) → coleção.
 - Autenticação Basic, Bearer e API key (header/query), com herança de pasta e coleção.
 - Scripts síncronos de pré-requisição, pós-resposta e testes, com limite de memória/pilha e timeout.
@@ -142,7 +143,7 @@ Código de saída de `run`: `0` quando não há falhas/erros/cancelamentos; `1` 
 - Aviso de alteração externa, comparação e recarga sem sobrescrever edição.
 - Lixeira com restauração e escolha de destino.
 - Diálogo de migração com inspeção, confirmação, backup e rollback.
-- Painel de resposta com corpo bruto, headers, testes e logs.
+- Painel de resposta com prévia incremental, corpo bruto, headers, testes e logs.
 - Runner com filtros, ambiente, relatório e cancelamento.
 - Editor de ambientes, segredos por referência e configurações da coleção.
 - Importação/exportação e validação pela própria UI.
@@ -187,6 +188,7 @@ Atalhos principais:
 ## Documentação
 
 - [Desktop, pré-requisitos e releases](docs/desktop.md)
+- [Notas da versão 0.4.0](docs/release-0.4.0.md)
 - [Notas da versão 0.3.0](docs/release-0.3.0.md)
 - [Validação da 0.3.0](docs/proxima-release/resultado-validacao.md)
 

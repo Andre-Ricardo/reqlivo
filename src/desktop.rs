@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use tower::ServiceExt;
 
 use crate::server::{AppState, router};
+use crate::transport::ResponseProgressSink;
 
 /// AppRun altera o cwd. Os runtimes preservam a origem em OWD ou no PWD do shell.
 pub fn collection_argument(
@@ -39,6 +40,18 @@ pub async fn dispatch(
     method: String,
     body: Option<Value>,
 ) -> Result<IpcResponse, String> {
+    dispatch_with_progress(state, path, method, body, None).await
+}
+
+/// Variante aditiva para o envio interativo com eventos visuais. O canal é uma
+/// extensão somente da chamada interna e não altera as rotas nem abre sockets.
+pub async fn dispatch_with_progress(
+    state: AppState,
+    path: String,
+    method: String,
+    body: Option<Value>,
+    progress: Option<ResponseProgressSink>,
+) -> Result<IpcResponse, String> {
     let uri: Uri = path.parse().map_err(|_| "caminho IPC inválido")?;
     if uri.scheme().is_some() || uri.authority().is_some() || !uri.path().starts_with("/api/") {
         return Err("somente operações internas /api/ são permitidas".into());
@@ -50,12 +63,15 @@ pub async fn dispatch(
     ) {
         return Err("método IPC não permitido".into());
     }
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(method)
         .uri(uri)
         .header("content-type", "application/json")
         .body(body.map_or(Body::empty(), |value| Body::from(value.to_string())))
         .map_err(|error| error.to_string())?;
+    if let Some(progress) = progress {
+        request.extensions_mut().insert(progress);
+    }
     let response = router(state)
         .oneshot(request)
         .await

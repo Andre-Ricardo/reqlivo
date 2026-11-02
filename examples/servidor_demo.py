@@ -49,6 +49,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not_found", "synthetic": True})
         if self.path.startswith("/redirect"):
             return self._send(302, {}, {"Location": "/echo?from=redirect"})
+        if self.path.startswith("/stream"):
+            chunks = [
+                "primeiro: parcial\n".encode(),
+                "segundo: ainda recebendo\n".encode(),
+                "fim: completo\n".encode(),
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(sum(map(len, chunks))))
+            self.end_headers()
+            for index, chunk in enumerate(chunks):
+                if index:
+                    time.sleep(0.6)
+                self.wfile.write(chunk)
+                self.wfile.flush()
+            return
         if self.path.startswith("/delay"):
             time.sleep(2)
             return self._send(200, {"delayed": 2})

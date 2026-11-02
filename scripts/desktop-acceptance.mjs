@@ -30,7 +30,7 @@ const APP = process.env.DESKTOP_APP || path.join(REPO, 'target/release/reqlivo-d
 const DEMO = path.join(REPO, 'examples/demo');
 const EVIDENCE =
   process.env.DESKTOP_EVIDENCE ||
-  path.resolve(REPO, '../evidencias/reqlivo-v0.3.0/desktop');
+  path.resolve(REPO, '../evidencias/reqlivo-v0.4.0/desktop');
 const DISPLAY = process.env.DESKTOP_DISPLAY || ':99';
 const DRIVER_PORT = Number(process.env.DESKTOP_DRIVER_PORT || 4444);
 const NATIVE_PORT = Number(process.env.DESKTOP_NATIVE_PORT || 4445);
@@ -205,6 +205,19 @@ function startSyntheticServer() {
     if (request.url.startsWith('/delay')) {
       const timer = setTimeout(() => send(200, { delayed: true }), 5000);
       response.on('close', () => clearTimeout(timer));
+      return;
+    }
+    if (request.url.startsWith('/stream')) {
+      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      const chunks = ['primeiro: parcial\n', 'segundo: ainda recebendo\n', 'fim: completo\n'];
+      const timers = [];
+      chunks.forEach((chunk, index) => {
+        timers.push(setTimeout(() => {
+          if (!response.writableEnded) response.write(chunk);
+          if (index === chunks.length - 1) response.end();
+        }, index * 600));
+      });
+      response.on('close', () => timers.forEach(clearTimeout));
       return;
     }
     if (request.url.startsWith('/status/404')) {
@@ -889,6 +902,33 @@ async function caseD10(env) {
   await env.screenshot('D-10-cancelamento');
 }
 
+async function caseD12(env) {
+  const { page } = env;
+  await page.waitApp();
+  await page.selectRequest(ECHO);
+  await page.wait("return document.querySelector('#url')?.value.includes('/echo')");
+  await page.setInput('#url', '{{baseUrl}}/stream');
+  await page.click('#sendBtn');
+  await page.wait(
+    "return document.querySelector('#responseStreamText')?.textContent.includes('primeiro: parcial')",
+    10000,
+    'primeiro chunk antes da conclusão',
+  );
+  assertEqual(await page.exec("return document.querySelector('#cancelSendBtn')?.hidden"), false, 'envio continua ativo durante o stream');
+  assertIncludes(await page.text('#responseMeta'), 'recebendo', 'contador incremental');
+  assertIncludes(await page.text('#responseBody'), 'Resposta parcial', 'prévia identificada como parcial');
+  await env.screenshot('D-12-stream-parcial');
+  await page.wait(
+    "return document.querySelector('#cancelSendBtn')?.hidden && document.querySelector('#responseBody')?.textContent.includes('fim: completo')",
+    10000,
+    'resposta final após o stream',
+  );
+  assertEqual(await page.exec("return document.querySelector('#responseStreamNotice') !== null"), false, 'prévia parcial substituída pela resposta final');
+  assertIncludes(await page.text('#responseBody'), 'primeiro: parcial', 'prefixo preservado no corpo final');
+  assertIncludes(await page.text('#responseBody'), 'segundo: ainda recebendo', 'chunks intermediários preservados');
+  await env.screenshot('D-12-stream-final');
+}
+
 async function caseD11(env) {
   const { page, root } = env;
   await page.wait("return document.querySelector('#migrationDialog')?.open", 20000, 'diálogo de migração');
@@ -930,6 +970,7 @@ const CASES = [
   ['D-09', 'foco, Tab e Escape na WebView real', caseD09],
   ['D-10', 'cancelar execução HTTP', caseD10],
   ['D-11', 'migração e rollback com confirmação nativa', caseD11],
+  ['D-12', 'visualização incremental de resposta HTTP', caseD12],
 ];
 
 async function main() {

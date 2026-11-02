@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use reqlivo::desktop::{IpcResponse, dispatch};
+use reqlivo::desktop::{IpcResponse, dispatch, dispatch_with_progress};
 use reqlivo::error::ErrorCategory;
 use reqlivo::migration::{self, Inspection};
 use reqlivo::server::AppState;
 use reqlivo::store::{CollectionStore, init_collection};
+use reqlivo::transport::{ResponseProgressEvent, ResponseProgressSink};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -120,6 +121,27 @@ async fn api_request(
         );
     };
     dispatch(application.clone(), path, method, body).await
+}
+
+#[tauri::command]
+async fn api_request_with_progress(
+    state: State<'_, DesktopState>,
+    path: String,
+    method: String,
+    body: Option<Value>,
+    on_progress: tauri::ipc::Channel<ResponseProgressEvent>,
+) -> Result<IpcResponse, String> {
+    let application = state.application.read().await;
+    let Some(application) = application.as_ref() else {
+        return Err(
+            "nenhuma coleção ativa; confirme ou cancele a migração antes de continuar".into(),
+        );
+    };
+    let progress = ResponseProgressSink::new(move |event| {
+        // Fechar a WebView não invalida uma resposta HTTP já recebida.
+        let _ = on_progress.send(event);
+    });
+    dispatch_with_progress(application.clone(), path, method, body, Some(progress)).await
 }
 
 #[tauri::command]
@@ -397,6 +419,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             api_request,
+            api_request_with_progress,
             collection_status,
             open_collection,
             migration_inspect,

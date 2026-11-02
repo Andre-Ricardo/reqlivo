@@ -127,6 +127,51 @@ async fn start_test_http() -> TestHttp {
         record(State(state), request, json!({"slow": true})).await
     }
 
+    fn stream(chunks: Vec<Vec<u8>>, delay: Duration) -> Response {
+        use axum::body::{Body, Bytes};
+        use tokio_stream::wrappers::ReceiverStream;
+
+        let total = chunks.iter().map(Vec::len).sum::<usize>();
+        let (sender, receiver) = tokio::sync::mpsc::channel(2);
+        tokio::spawn(async move {
+            for chunk in chunks {
+                if sender
+                    .send(Ok::<Bytes, std::io::Error>(Bytes::from(chunk)))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                tokio::time::sleep(delay).await;
+            }
+        });
+        Response::builder()
+            .header("content-type", "text/plain; charset=utf-8")
+            .header("content-length", total)
+            .body(Body::from_stream(ReceiverStream::new(receiver)))
+            .unwrap()
+    }
+
+    async fn stream_text() -> Response {
+        stream(
+            vec![
+                "primeiro: olá\n".as_bytes().to_vec(),
+                b"segundo: ".to_vec(),
+                vec![0xF0, 0x9F],
+                vec![0x99, 0x82],
+                b"\nfim".to_vec(),
+            ],
+            Duration::from_millis(90),
+        )
+    }
+
+    async fn stream_large() -> Response {
+        stream(
+            vec![vec![b'a'; 1500], vec![b'b'; 1500], vec![b'c'; 1500]],
+            Duration::ZERO,
+        )
+    }
+
     async fn redirect_external() -> axum::response::Redirect {
         axum::response::Redirect::temporary("https://example.com/nao-deve-sair")
     }
@@ -143,6 +188,8 @@ async fn start_test_http() -> TestHttp {
         .route("/echo", get(echo).post(echo))
         .route("/status/404", get(not_found))
         .route("/slow", get(slow))
+        .route("/stream", get(stream_text))
+        .route("/stream-large", get(stream_large))
         .route("/redirect-external", get(redirect_external))
         .route("/redirect-local", get(redirect_local))
         .with_state(state.clone());
@@ -714,6 +761,202 @@ async fn postman_import_preserves_scripts_as_loss_warning() {
     assert!(!report.warnings.is_empty() || !report.losses.is_empty());
     let request = store.all_requests_in_order()[0].file.clone();
     assert!(request.extensions.extra.contains_key("postmanScripts"));
+}
+
+#[tokio::test]
+async fn desktop_send_streams_ordered_bytes_before_completion() {
+    use base64::Engine;
+    use reqlivo::desktop::dispatch_with_progress;
+    use reqlivo::transport::{ResponseProgressEvent, ResponseProgressSink};
+
+    let http = start_test_http().await;
+    let (_dir, mut store) = test_collection(&http.base);
+    let payload = store
+        .create_request(None, "Stream", "GET", "{{baseUrl}}/stream")
+        .unwrap();
+    let state = AppState::new(store);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let progress = ResponseProgressSink::new(move |event| {
+        let _ = sender.send(event);
+    });
+    let send = tokio::spawn(dispatch_with_progress(
+        state,
+        "/api/send".into(),
+        "POST".into(),
+        Some(json!({ "requestId": payload.id, "environment": "dev" })),
+        Some(progress),
+    ));
+
+    let headers = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match headers {
+        ResponseProgressEvent::Headers {
+            status,
+            declared_size,
+            ..
+        } => {
+            assert_eq!(status, 200);
+            assert!(declared_size.is_some());
+        }
+        other => panic!("esperava headers, recebeu {other:?}"),
+    }
+
+    let mut streamed = Vec::new();
+    let mut cumulative_sizes = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match event {
+            ResponseProgressEvent::Chunk {
+                base64,
+                size_bytes,
+                truncated,
+            } => {
+                assert!(!send.is_finished(), "o primeiro chunk chegou só no fim");
+                assert!(!truncated);
+                streamed.extend(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(base64)
+                        .unwrap(),
+                );
+                cumulative_sizes.push(size_bytes);
+                break;
+            }
+            ResponseProgressEvent::Headers { .. } => panic!("headers duplicados"),
+        }
+    }
+
+    let response = send.await.unwrap().unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(response.data["run"]["status"], "executed");
+    while let Ok(event) = receiver.try_recv() {
+        if let ResponseProgressEvent::Chunk {
+            base64, size_bytes, ..
+        } = event
+        {
+            streamed.extend(
+                base64::engine::general_purpose::STANDARD
+                    .decode(base64)
+                    .unwrap(),
+            );
+            cumulative_sizes.push(size_bytes);
+        }
+    }
+    let body = response.data["response"]["body_text"].as_str().unwrap();
+    assert_eq!(String::from_utf8(streamed).unwrap(), body);
+    assert!(body.contains("primeiro: olá"));
+    assert!(body.contains("segundo: 🙂"));
+    assert!(!body.contains('\u{fffd}'));
+    assert!(cumulative_sizes.windows(2).all(|sizes| sizes[0] < sizes[1]));
+    assert_eq!(
+        cumulative_sizes.last().copied(),
+        response.data["response"]["size_bytes"]
+            .as_u64()
+            .map(|v| v as usize)
+    );
+}
+
+#[tokio::test]
+async fn desktop_stream_preserves_limit_and_marks_last_partial_chunk() {
+    use base64::Engine;
+    use reqlivo::desktop::dispatch_with_progress;
+    use reqlivo::transport::{ResponseProgressEvent, ResponseProgressSink};
+
+    let http = start_test_http().await;
+    let (_dir, mut store) = test_collection(&http.base);
+    let mut settings = store.manifest.settings();
+    settings.max_response_bytes = 2048;
+    store.update_settings(settings, Some("dev".into())).unwrap();
+    let payload = store
+        .create_request(None, "Grande", "GET", "{{baseUrl}}/stream-large")
+        .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let events_for_sink = events.clone();
+    let progress = ResponseProgressSink::new(move |event| {
+        events_for_sink.lock().unwrap().push(event);
+    });
+    let response = dispatch_with_progress(
+        AppState::new(store),
+        "/api/send".into(),
+        "POST".into(),
+        Some(json!({ "requestId": payload.id, "environment": "dev" })),
+        Some(progress),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.data["response"]["truncated"], true);
+    assert_eq!(response.data["response"]["size_bytes"], 2048);
+
+    let events = events.lock().unwrap();
+    let mut streamed = Vec::new();
+    let mut last = None;
+    for event in events.iter() {
+        if let ResponseProgressEvent::Chunk {
+            base64,
+            size_bytes,
+            truncated,
+        } = event
+        {
+            streamed.extend(
+                base64::engine::general_purpose::STANDARD
+                    .decode(base64)
+                    .unwrap(),
+            );
+            last = Some((*size_bytes, *truncated));
+        }
+    }
+    assert_eq!(streamed.len(), 2048);
+    assert_eq!(last, Some((2048, true)));
+}
+
+#[tokio::test]
+async fn desktop_send_can_be_cancelled_after_first_streamed_chunk() {
+    use reqlivo::desktop::{dispatch, dispatch_with_progress};
+    use reqlivo::transport::{ResponseProgressEvent, ResponseProgressSink};
+
+    let http = start_test_http().await;
+    let (_dir, mut store) = test_collection(&http.base);
+    let payload = store
+        .create_request(None, "Stream cancelável", "GET", "{{baseUrl}}/stream")
+        .unwrap();
+    let state = AppState::new(store);
+    let send_id = format!("send_{}", "b".repeat(16));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let progress = ResponseProgressSink::new(move |event| {
+        let _ = sender.send(event);
+    });
+    let send = tokio::spawn(dispatch_with_progress(
+        state.clone(),
+        "/api/send".into(),
+        "POST".into(),
+        Some(json!({ "sendId": send_id.clone(), "requestId": payload.id, "environment": "dev" })),
+        Some(progress),
+    ));
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if matches!(event, ResponseProgressEvent::Chunk { .. }) {
+            break;
+        }
+    }
+    let cancelled = dispatch(
+        state,
+        format!("/api/send/{send_id}/cancel"),
+        "POST".into(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(cancelled.status, 200);
+    let response = send.await.unwrap().unwrap();
+    assert_eq!(response.data["run"]["status"], "cancelled");
+    assert!(response.data["response"].is_null());
 }
 
 #[tokio::test]

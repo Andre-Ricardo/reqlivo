@@ -74,6 +74,10 @@ O painel mostra:
 - botão para corpo bruto quando o conteúdo é textual;
 - erros tipados (`connect`, `timeout`, `offline`, `script`, etc.).
 
+Durante o envio interativo, os headers aparecem assim que a resposta começa e o corpo textual é exibido em blocos. O estado `recebendo` mostra o total acumulado, o `content-type`, redirecionamento e truncamento. A prévia é identificada como parcial; testes, asserções e logs ficam pendentes até a conclusão. Ao terminar, a resposta final bufferizada substitui a prévia e alimenta o restante da interface.
+
+O UTF-8 é decodificado em fluxo, então caracteres divididos entre blocos não aparecem como `�`. Corpos binários mostram apenas o indicador de recebimento; a prévia base64 é montada no fim. O runner e a CLI não exibem progresso incremental.
+
 Respostas maiores que `max_response_bytes` são truncadas com aviso. Conteúdo binário é exibido como prévia/base64 limitada.
 
 ### Runner

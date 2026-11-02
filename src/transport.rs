@@ -10,6 +10,128 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_BINARY_PREVIEW: usize = 512 * 1024;
+const PROGRESS_BATCH_BYTES: usize = 64 * 1024;
+const PROGRESS_BATCH_DELAY: Duration = Duration::from_millis(50);
+
+/// Eventos visuais do envio interativo. A resposta final continua sendo
+/// devolvida pela operação original; estes eventos nunca alimentam scripts ou
+/// asserções e não exigem estado adicional no servidor interno.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(
+    tag = "event",
+    content = "data",
+    rename_all = "snake_case",
+    rename_all_fields = "snake_case"
+)]
+pub enum ResponseProgressEvent {
+    Headers {
+        status: u16,
+        status_text: String,
+        headers: Vec<(String, String)>,
+        declared_size: Option<u64>,
+        final_url: String,
+        requested_url: String,
+        content_type: Option<String>,
+        redirected: bool,
+    },
+    Chunk {
+        base64: String,
+        size_bytes: usize,
+        truncated: bool,
+    },
+}
+
+#[derive(Clone)]
+pub struct ResponseProgressSink {
+    callback: Arc<dyn Fn(ResponseProgressEvent) + Send + Sync + 'static>,
+}
+
+impl ResponseProgressSink {
+    pub fn new(callback: impl Fn(ResponseProgressEvent) + Send + Sync + 'static) -> Self {
+        Self {
+            callback: Arc::new(callback),
+        }
+    }
+
+    pub fn emit(&self, event: ResponseProgressEvent) {
+        (self.callback)(event);
+    }
+}
+
+struct ChunkEmitter {
+    sink: Option<ResponseProgressSink>,
+    pending: Vec<u8>,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl ChunkEmitter {
+    fn new(sink: Option<ResponseProgressSink>) -> Self {
+        Self {
+            sink,
+            pending: Vec::new(),
+            deadline: None,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        if self.sink.is_none() {
+            return;
+        }
+        if self.pending.is_empty() {
+            self.deadline = Some(tokio::time::Instant::now() + PROGRESS_BATCH_DELAY);
+        }
+        self.pending.extend_from_slice(bytes);
+    }
+
+    fn should_flush(&self) -> bool {
+        self.pending.len() >= PROGRESS_BATCH_BYTES
+    }
+
+    fn flush(&mut self, size_bytes: usize, truncated: bool) {
+        self.deadline = None;
+        let Some(sink) = &self.sink else {
+            return;
+        };
+        if self.pending.is_empty() {
+            return;
+        }
+        let bytes = std::mem::take(&mut self.pending);
+        sink.emit(ResponseProgressEvent::Chunk {
+            base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            size_bytes,
+            truncated,
+        });
+    }
+}
+
+enum NextChunk {
+    Cancelled,
+    Flush,
+    Chunk(std::result::Result<Option<axum::body::Bytes>, reqwest::Error>),
+}
+
+async fn next_chunk(
+    response: &mut reqwest::Response,
+    cancellation: Option<&CancellationToken>,
+    flush_deadline: Option<tokio::time::Instant>,
+) -> NextChunk {
+    match (cancellation, flush_deadline) {
+        (Some(token), Some(deadline)) => tokio::select! {
+            _ = token.cancelled() => NextChunk::Cancelled,
+            _ = tokio::time::sleep_until(deadline) => NextChunk::Flush,
+            chunk = response.chunk() => NextChunk::Chunk(chunk),
+        },
+        (Some(token), None) => tokio::select! {
+            _ = token.cancelled() => NextChunk::Cancelled,
+            chunk = response.chunk() => NextChunk::Chunk(chunk),
+        },
+        (None, Some(deadline)) => tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => NextChunk::Flush,
+            chunk = response.chunk() => NextChunk::Chunk(chunk),
+        },
+        (None, None) => NextChunk::Chunk(response.chunk().await),
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HttpResponse {
@@ -38,6 +160,14 @@ pub struct TransportOptions {
 }
 
 pub async fn send(prepared: PreparedRequest, options: TransportOptions) -> Result<HttpResponse> {
+    send_with_progress(prepared, options, None).await
+}
+
+pub async fn send_with_progress(
+    prepared: PreparedRequest,
+    options: TransportOptions,
+    progress: Option<ResponseProgressSink>,
+) -> Result<HttpResponse> {
     if options.settings.offline_only {
         let parsed = url::Url::parse(&prepared.url).map_err(|error| {
             Error::Validation(format!("URL inválida '{}': {error}", prepared.url))
@@ -155,30 +285,56 @@ pub async fn send(prepared: PreparedRequest, options: TransportOptions) -> Resul
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
 
+    if let Some(sink) = &progress {
+        sink.emit(ResponseProgressEvent::Headers {
+            status: status.as_u16(),
+            status_text: status_text.clone(),
+            headers: headers.clone(),
+            declared_size,
+            final_url: final_url.clone(),
+            requested_url: prepared.display_url.clone(),
+            content_type: content_type.clone(),
+            redirected,
+        });
+    }
+
     let limit = options.settings.max_response_bytes.max(1024);
     let mut body_bytes: Vec<u8> = Vec::new();
     let mut truncated = false;
     let mut response = response;
+    let mut emitter = ChunkEmitter::new(progress);
     loop {
-        let chunk = if let Some(token) = &options.cancellation {
-            tokio::select! {
-                _ = token.cancelled() => return Err(Error::Cancelled),
-                chunk = response.chunk() => chunk,
+        match next_chunk(
+            &mut response,
+            options.cancellation.as_ref(),
+            emitter.deadline,
+        )
+        .await
+        {
+            NextChunk::Cancelled => return Err(Error::Cancelled),
+            NextChunk::Flush => {
+                emitter.flush(body_bytes.len(), false);
+                continue;
             }
-        } else {
-            response.chunk().await
+            NextChunk::Chunk(chunk) => {
+                let Some(chunk) = chunk.map_err(classify_reqwest_error)? else {
+                    emitter.flush(body_bytes.len(), false);
+                    break;
+                };
+                let remaining = limit.saturating_sub(body_bytes.len());
+                let accepted = remaining.min(chunk.len());
+                body_bytes.extend_from_slice(&chunk[..accepted]);
+                emitter.push(&chunk[..accepted]);
+                if accepted < chunk.len() {
+                    truncated = true;
+                    emitter.flush(body_bytes.len(), true);
+                    break;
+                }
+                if emitter.should_flush() {
+                    emitter.flush(body_bytes.len(), false);
+                }
+            }
         }
-        .map_err(classify_reqwest_error)?;
-        let Some(chunk) = chunk else {
-            break;
-        };
-        if body_bytes.len() + chunk.len() > limit {
-            let remaining = limit.saturating_sub(body_bytes.len());
-            body_bytes.extend_from_slice(&chunk[..remaining]);
-            truncated = true;
-            break;
-        }
-        body_bytes.extend_from_slice(&chunk);
     }
 
     let elapsed = started.elapsed();

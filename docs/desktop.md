@@ -8,7 +8,7 @@ title: Desktop e releases
 
 ## Instalação
 
-Baixe os artefatos da versão atual em [GitHub Releases](https://github.com/Andre-Ricardo/reqlivo/releases). A [0.3.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) está publicada com:
+Baixe os artefatos da versão atual em [GitHub Releases](https://github.com/Andre-Ricardo/reqlivo/releases). A [0.3.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) é a última release publicada e contém:
 
 | Sistema | Artefato | Dependência de execução |
 |---|---|---|
@@ -17,6 +17,8 @@ Baixe os artefatos da versão atual em [GitHub Releases](https://github.com/Andr
 | Windows 10/11 | instalador NSIS `.exe` | WebView2, instalado pelo instalador quando necessário |
 
 O arquivo `SHA256SUMS` acompanha a release. Não há assinatura de código nem atualização automática nesta etapa.
+
+A **0.4.0** está em preparação local e ainda não possui tag, workflow remoto, instaladores ou artefatos públicos. Consulte as [notas da 0.4.0](release-0.4.0.md) para o escopo e as limitações de validação.
 
 ## Desenvolvimento
 
@@ -53,6 +55,7 @@ Use **Abrir coleção** para trocar a pasta. O guardião de navegação pede con
 - `src/desktop.rs`: ponte testável que executa operações `/api/*` em memória por `Router::oneshot`.
 - `src/server.rs`: contratos de CRUD, execução, cancelamento, importação e exportação preservados; nenhum listener ou asset HTTP.
 - O comando Tauri `api_request` aceita somente caminhos internos e GET/POST/PUT/DELETE. Não é um proxy HTTP. APIs de destino continuam no transporte Rust.
+- O envio interativo usa `api_request_with_progress` e um `tauri::ipc::Channel` para receber headers e blocos. O canal é opcional e não abre listener; sem ele, a interface usa `api_request` e não mostra progresso.
 - A capability é restrita à janela local `main`, sem origens remotas nem plugins de shell/filesystem. Diálogos são chamados pelo Rust. A CSP permite IPC e assets locais.
 - A troca de coleção reinicia cookies e cancela operações do estado anterior. A UI exige concluir/cancelar execuções antes da troca.
 
@@ -88,27 +91,29 @@ Instaladores ficam em `target/release/bundle/`. O AppImage preserva caminhos rel
 Para publicar a versão preparada, depois de integrar e validar o código:
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
-Para uma versão posterior, atualize os cinco manifestos (`Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` e `package-lock.json`) e as entradas dos pacotes próprios em `Cargo.lock`; gere o lock npm com `npm install --package-lock-only` quando necessário. Confira a consistência antes de criar a tag. A versão 0.3.0 foi publicada em 2026-10-27 na tag `v0.3.0`: o workflow remoto passou em Linux e Windows, publicou os três instaladores e o `SHA256SUMS`, e a [release](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) foi verificada. A instalação manual em máquinas limpas e a matriz manual no Windows continuam pendentes; a matriz automatizada Linux em WebView real foi executada e está descrita abaixo.
+Para uma versão posterior, atualize os cinco manifestos (`Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` e `package-lock.json`) e as entradas dos pacotes próprios em `Cargo.lock`; gere o lock npm com `npm install --package-lock-only` quando necessário. Confira a consistência antes de criar a tag. A **0.4.0 está preparada localmente**, mas ainda não foi tagueada nem publicada. A versão 0.3.0 foi publicada em 2026-10-27 na tag `v0.3.0`: o workflow remoto passou em Linux e Windows, publicou os três instaladores e o `SHA256SUMS`, e a [release](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.3.0) foi verificada. A instalação manual em máquinas limpas e a matriz manual no Windows continuam pendentes; a matriz automatizada Linux em WebView real da 0.3.0 foi executada e está descrita abaixo.
 
 ## Validação e lacunas
 
-Os testes da ponte IPC verificam criação/persistência/reabertura/exclusão, erros estruturados e rejeição de caminhos externos. Os testes HTTP existentes continuam verificando o transporte e o cancelamento. O CI compila e empacota o desktop em Linux e Windows, inicia o AppImage no Linux e aguarda até trinta segundos por uma janela visível; no Windows, verifica o executável após dez segundos. No Linux, usa D-Bus e Openbox em uma sessão X11 isolada no Xvfb, exige janela visível e rejeita captura uniforme e registra a imagem como artifact `desktop-smoke-linux`.
+Os testes da ponte IPC verificam criação/persistência/reabertura/exclusão, erros estruturados e rejeição de caminhos externos. Os testes de progresso usam `dispatch_with_progress` com um sink em memória e cobrem ordem dos eventos, UTF-8 dividido, truncamento e cancelamento. Os testes HTTP existentes continuam verificando o transporte e o cancelamento. O CI compila e empacota o desktop em Linux e Windows, inicia o AppImage no Linux e aguarda até trinta segundos por uma janela visível; no Windows, verifica o executável após dez segundos. No Linux, usa D-Bus e Openbox em uma sessão X11 isolada no Xvfb, exige janela visível e rejeita captura uniforme e registra a imagem como artifact `desktop-smoke-linux`.
 
 **Observado em execução na 0.2.0:** 64 testes locais aprovados; `cargo check -p reqlivo-desktop --locked` e build debug aprovados. Os builds Linux e Windows geraram os três instaladores e abriram os executáveis. O `.deb` produzido pelo GitHub foi extraído e executado localmente.
 
-**Observado em execução nesta feature:** 107 testes locais aprovados em Linux; `cargo fmt --check`, `cargo test --locked`, `cargo test --workspace --locked`, `cargo check --manifest-path src-tauri/Cargo.toml`, `node --check` e o verificador de versão passaram. A demonstração CLI passou com o servidor sintético, e o cenário de migração/rollback foi executado em cópia temporária. Um harness de teste em Chrome headless exercitou 11 fluxos de interface (rascunhos, guardião, autosave, alterações externas, comparação, YAML inválido, ID duplicado, manifesto e teclado/foco); ele usa um exemplo separado e não cria listener no produto. Evidências: [checks](../../evidencias/reqlivo-v0.3.0/checks.txt), [UI headless](../../evidencias/reqlivo-v0.3.0/ui/ui-acceptance.txt), [capturas](../../evidencias/reqlivo-v0.3.0/ui/), [demonstração](../../evidencias/reqlivo-v0.3.0/demo-cli.txt) e [migração](../../evidencias/reqlivo-v0.3.0/migracao-cli.txt). Os testes automatizados novos cobrem rascunhos, gerações, conflitos, lixeira, migração e a rota IPC de recuperação. O workflow remoto passou em `ubuntu-22.04` e `windows-latest` na [pré-validação](https://github.com/Andre-Ricardo/reqlivo/actions/runs/40542757635) e na [publicação da tag v0.3.0](https://github.com/Andre-Ricardo/reqlivo/actions/runs/40544605429); a release contém `.deb`, `.AppImage`, `.exe` e `SHA256SUMS`.
+**Observado em execução na 0.3.0:** 107 testes locais aprovados em Linux; `cargo fmt --check`, `cargo test --locked`, `cargo test --workspace --locked`, `cargo check --manifest-path src-tauri/Cargo.toml`, `node --check` e o verificador de versão passaram. A demonstração CLI passou com o servidor sintético, e o cenário de migração/rollback foi executado em cópia temporária. Um harness de teste em Chrome headless exercitou 11 fluxos de interface (rascunhos, guardião, autosave, alterações externas, comparação, YAML inválido, ID duplicado, manifesto e teclado/foco); ele usa um exemplo separado e não cria listener no produto. Evidências: [checks](../../evidencias/reqlivo-v0.3.0/checks.txt), [UI headless](../../evidencias/reqlivo-v0.3.0/ui/ui-acceptance.txt), [capturas](../../evidencias/reqlivo-v0.3.0/ui/), [demonstração](../../evidencias/reqlivo-v0.3.0/demo-cli.txt) e [migração](../../evidencias/reqlivo-v0.3.0/migracao-cli.txt). Os testes automatizados novos cobrem rascunhos, gerações, conflitos, lixeira, migração e a rota IPC de recuperação. O workflow remoto passou em `ubuntu-22.04` e `windows-latest` na [pré-validação](https://github.com/Andre-Ricardo/reqlivo/actions/runs/40542757635) e na [publicação da tag v0.3.0](https://github.com/Andre-Ricardo/reqlivo/actions/runs/40544605429); a release contém `.deb`, `.AppImage`, `.exe` e `SHA256SUMS`.
+
+**Observado em execução na preparação da 0.4.0 (Linux):** 110 testes aprovados em `cargo test --locked` e no workspace; `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `node --check`, `python3 -m py_compile`, `scripts/check-version.py` e `git diff --check` passaram. O build de release `reqlivo-desktop` foi gerado. O harness headless passou 12/12 fluxos, incluindo S-01 para a renderização incremental; ele não exercita o `Channel` da WebView real. O caso D-12 foi adicionado ao roteiro de desktop, mas **não foi executado** porque `WebKitWebDriver` não está instalado no ambiente. Não há workflow remoto, instalador ou release 0.4.0. Evidências: [checks](../../evidencias/reqlivo-v0.4.0/checks.txt), [UI headless](../../evidencias/reqlivo-v0.4.0/ui/ui-acceptance.txt) e [capturas](../../evidencias/reqlivo-v0.4.0/ui/).
 
 ![Aplicativo Tauri no Linux com a coleção sintética](assets/reqlivo-desktop-linux.png)
 
-Validação manual ainda necessária em cada plataforma: primeiro uso, seleção/cancelamento de pasta, importar/exportar por diálogo, fechar janela com rascunho, inspeção visual do instalador e auditoria com leitor de tela. A matriz automatizada abaixo já cobre abertura/envio, autosave e recuperação após reinício, guardião, alteração externa e comparação, YAML inválido, lixeira, manifesto de ambiente, cursor antigo, foco/teclado, cancelamento de envio e migração/rollback. Build automatizado não equivale a teste visual ou execução de instalador. A execução local do desktop depende da instalação de GTK/WebKit no ambiente de desenvolvimento.
+Validação manual ainda necessária em cada plataforma: primeiro uso, seleção/cancelamento de pasta, importar/exportar por diálogo, fechar janela com rascunho, inspeção visual do instalador e auditoria com leitor de tela. A matriz automatizada abaixo já cobre abertura/envio, autosave e recuperação após reinício, guardião, alteração externa e comparação, YAML inválido, lixeira, manifesto de ambiente, cursor antigo, foco/teclado, cancelamento de envio e migração/rollback. O progresso incremental da 0.4.0 ainda depende de D-12 em WebView real. Build automatizado não equivale a teste visual ou execução de instalador. A execução local do desktop depende da instalação de GTK/WebKit no ambiente de desenvolvimento.
 
 ## Matriz automatizada em WebView real (Linux)
 
-O script [desktop-acceptance.mjs](../scripts/desktop-acceptance.mjs) abre o **binário de release** `target/release/reqlivo-desktop` em uma WebView WebKitGTK real, por `tauri-driver` e `WebKitWebDriver`, sem servidor de desenvolvimento. Ele cria cópias descartáveis de `examples/demo`, sobe um servidor HTTP sintético em loopback, executa os casos e grava relatório, JSON e capturas em `../evidencias/reqlivo-v0.3.0/desktop/`.
+O script [desktop-acceptance.mjs](../scripts/desktop-acceptance.mjs) abre o **binário de release** `target/release/reqlivo-desktop` em uma WebView WebKitGTK real, por `tauri-driver` e `WebKitWebDriver`, sem servidor de desenvolvimento. Ele cria cópias descartáveis de `examples/demo`, sobe um servidor HTTP sintético em loopback, executa os casos e, por padrão, grava relatório, JSON e capturas em `../evidencias/reqlivo-v0.4.0/desktop/`. A execução histórica da 0.3.0 está em `../evidencias/reqlivo-v0.3.0/desktop/`.
 
 Pré-requisitos locais: Linux com Xvfb/X11, `tauri-driver`, `WebKitWebDriver`, `xwininfo`, `dbus-run-session`, Python com ligações X11/XTest e o binário de release compilado (`cargo build --release -p reqlivo-desktop`). O driver e o servidor são iniciados e encerrados pelo próprio script. A variável `DESKTOP_ONLY` permite executar um caso isolado, por exemplo `DESKTOP_ONLY=D-01`.
 
@@ -120,7 +125,9 @@ node scripts/desktop-acceptance.mjs
 
 A execução de 2026-10-27 usou Ubuntu 26.04.1, `tauri-driver` 2.0.6, WebKitWebDriver 2.52.6 e Xvfb `:99` (1600×1000×24, sem gerenciador de janelas), com o binário SHA-256 `a34ded160203dcd5a27cfadc57f19e5ee491b80e38eecff652f414cb52e98919`. Resultado: **11/11 casos aprovados** (D-01 a D-11), sem falhas. O helper [x11-dialog-ok.py](../scripts/x11-dialog-ok.py) clica no “OK” dos diálogos nativos GTK via X11/XTest; ele é ferramenta de teste e não substitui uma auditoria de acessibilidade.
 
-Evidências: [relatório](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.txt), [JSON](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.json) e [capturas](../../evidencias/reqlivo-v0.3.0/desktop/).
+Para a 0.4.0, o script inclui **D-12 — visualização incremental de resposta HTTP**, com o endpoint sintético `/stream`. O caso verifica a prévia parcial, o contador de bytes, o botão de cancelamento ativo e a substituição pela resposta final. Ele **não foi executado** nesta preparação porque `WebKitWebDriver` não está instalado/localizado no ambiente; `tauri-driver` existe, mas sozinho não inicia a sessão. A execução de 11/11 acima é histórica da 0.3.0 e não cobre o recurso novo.
+
+Evidências da 0.3.0: [relatório](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.txt), [JSON](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.json) e [capturas](../../evidencias/reqlivo-v0.3.0/desktop/).
 
 A matriz não cobre: seleção/cancelamento de pasta pelo diálogo nativo, importação/exportação por diálogo, fechamento da janela com rascunho, troca real entre coleções pelo seletor nativo, leitor de tela/WCAG, Windows e instalação em máquina limpa. D-08 usa um cursor de geração simulado, não uma troca real de coleção.
 

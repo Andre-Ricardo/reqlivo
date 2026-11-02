@@ -12,7 +12,7 @@ O Reqlivo MVP demonstra que é possível ter um cliente HTTP útil, local e sem 
 
 - projeto em arquivo legível e versionável;
 - CLI e interface desktop sobre o mesmo modelo Rust;
-- execução HTTP previsível e observável;
+- execução HTTP previsível e observável, com prévia incremental no envio interativo;
 - ambientes, variáveis, auth e scripts;
 - runner com relatório e hash determinístico;
 - importação/exportação com relatório de perdas;
@@ -26,7 +26,7 @@ O produto **não** tenta ser um substituto completo de Insomnia/Bruno nesta fase
 |---|---|
 | Projeto | OpenCollection 1.0.0, manifesto, pastas, requisições, tags, docs e settings. |
 | HTTP | Métodos, query/path, headers, JSON/texto/XML/SPARQL, form-urlencoded e multipart. |
-| Resposta | Status, headers, corpo, tempo, tamanho, URL final, redirects e truncamento. |
+| Resposta | Status, headers, corpo, tempo, tamanho, URL final, redirects, truncamento e prévia incremental no envio interativo. |
 | Ambientes | Herança `extends`, ambiente padrão, precedência e edição pela UI/CLI. |
 | Auth | Basic, Bearer, API key (header/query) e herança de pasta/coleção. |
 | Scripts | Pré, pós e testes em QuickJS, com timeout, limites e `rq.*`. |
@@ -48,7 +48,7 @@ O produto **não** tenta ser um substituto completo de Insomnia/Bruno nesta fase
 - Plugins de terceiros, IA e temas avançados.
 - Insomnia v4/v5 como formato de importação nativo.
 - Execução de scripts `pm.*` do Postman.
-- Streaming de resposta ou de upload.
+- Streaming no runner/CLI e progresso de upload; a prévia incremental existe apenas no envio interativo da interface.
 
 ## Critérios de aceite
 
@@ -76,7 +76,7 @@ Legenda: **Entregue** = há implementação e teste automatizado ou validação 
 | AC-18 — modo offline | Entregue | Bloqueio antes da conexão e em redirects; testes de offline. |
 | AC-19 — migração | Parcial | Inspeção, confirmação, backup, hashes, rollback e recuperação implementados/testados no núcleo, CLI, IPC e D-11 na WebView real; bloqueio de edição posterior e matriz visual no Windows pendentes. |
 | AC-20 — acessibilidade | Parcial | Fluxo principal por teclado; foco visível; árvore com setas/Home/End; diálogos auditados em headless (incluindo `aria-live`) e em D-09 na WebView real (foco, Tab e Escape); sem leitor de tela real ou conformidade WCAG. |
-| AC-21 — resposta grande | Parcial | Limite configurável e prévia binária; sem streaming. |
+| AC-21 — resposta grande | Parcial | Limite configurável, prévia binária e progresso incremental no envio interativo; runner/CLI seguem bufferizados. |
 | AC-22 — CLI consistente | Entregue | Mesmo modelo; `run`/`send` retornam códigos coerentes. |
 
 ## Verificação automatizada
@@ -99,11 +99,14 @@ A suíte do núcleo cobre:
 - alterações externas: detecção por geração, conflito de recarga e revisão esperada;
 - lixeira: bytes/ID, pasta vazia, destino ocupado, hash/symlink, legado, ID duplicado e restauração interrompida;
 - migração: inspeção sem escrita, reuso de plano, backup/hashes, falha/interrupção, schema futuro, rollback e bloqueio de edições;
-- interface headless (teste, não produto): reabertura de rascunho, guardião, autosave e falha, criação/movimento/rename/remoção externos, comparação e aplicação, YAML inválido, salvar sem recarga, cursor antigo, ID duplicado, manifesto alterado e foco/teclado.
+- interface headless (teste, não produto): reabertura de rascunho, guardião, autosave e falha, criação/movimento/rename/remoção externos, comparação e aplicação, YAML inválido, salvar sem recarga, cursor antigo, ID duplicado, manifesto alterado, foco/teclado e renderização incremental com substituição pela resposta final;
+- progresso de resposta: ordem headers → chunks, primeiro bloco antes da conclusão, UTF-8 dividido entre blocos, truncamento no limite e cancelamento após o primeiro bloco.
 
 ## Validação automatizada no desktop real (Linux)
 
 O script [desktop-acceptance.mjs](../scripts/desktop-acceptance.mjs) executa o binário de release em WebKitGTK real, via `tauri-driver`, com coleções temporárias e servidor sintético. Em 2026-10-27, os 11 casos D-01 a D-11 passaram (HTTP 200/404, autosave e reinício, guardião, alteração externa/comparação, YAML inválido, lixeira, manifesto, cursor antigo, foco/Tab/Escape, cancelamento e migração/rollback). O benchmark de 1.000 requisições mediu `changes` em ~12–13 ms, abertura/recarga em ~137–143 ms e snapshot/tree abaixo de 1 ms. Evidências: [desktop](../../evidencias/reqlivo-v0.3.0/desktop/desktop-acceptance.txt) e [benchmark](../../evidencias/reqlivo-v0.3.0/bench-reconciliacao.md). Isso não cobre Windows, leitor de tela/WCAG, instalação limpa, seleção de pasta por diálogo nativo, importação/exportação por diálogo nem fechamento com rascunho.
+
+Para a 0.4.0, o caso D-12 de resposta incremental foi adicionado ao mesmo script, mas **não foi executado**: o ambiente local não possui `WebKitWebDriver`. A validação da versão ficou restrita ao núcleo/IPC, ao build de release e ao renderer no Chrome headless (S-01). Consulte as [notas da 0.4.0](release-0.4.0.md).
 
 ## Validação manual da demonstração
 
@@ -123,9 +126,10 @@ O script [desktop-acceptance.mjs](../scripts/desktop-acceptance.mjs) executa o b
 
 ## Próximos passos sugeridos
 
-1. Executar a matriz manual no Windows e os itens nativos restantes no Linux (seleção de pasta, importação/exportação por diálogo e fechamento com rascunho); a matriz Linux em WebView real já passou 11/11.
-2. O benchmark de 1.000 requisições foi executado; decidir se um watcher nativo é necessário. O polling atual mediu ~12–13 ms por consulta e atende ao prazo de três segundos nesta medição.
-3. Adicionar streaming/limite progressivo para respostas grandes (AC-21).
-4. Ampliar importação (OpenAPI/HAR) e tradução de scripts Postman.
-5. Adicionar OAuth2, certificados e proxy como evolução pós-MVP.
-6. Realizar auditoria com leitor de tela/WCAG e validar manualmente a instalação em máquinas limpas; a matriz Linux automatizada e o benchmark já foram executados.
+1. Executar D-12 no desktop real assim que `WebKitWebDriver` estiver disponível e validar a 0.4.0 no Windows; a matriz D-01 a D-11 da 0.3.0 continua sendo a última execução completa em WebView real.
+2. Executar a matriz manual no Windows e os itens nativos restantes no Linux (seleção de pasta, importação/exportação por diálogo e fechamento com rascunho); a 0.4.0 ainda não tem instaladores publicados.
+3. O benchmark de 1.000 requisições foi executado; decidir se um watcher nativo é necessário. O polling atual mediu ~12–13 ms por consulta e atende ao prazo de três segundos nesta medição.
+4. Levar o progresso de resposta ao runner/CLI e adicionar progresso de upload (AC-21).
+5. Ampliar importação (OpenAPI/HAR) e tradução de scripts Postman.
+6. Adicionar OAuth2, certificados e proxy como evolução pós-MVP.
+7. Realizar auditoria com leitor de tela/WCAG e validar manualmente a instalação em máquinas limpas; a matriz Linux automatizada e o benchmark já foram executados.
