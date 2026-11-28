@@ -93,6 +93,8 @@ extensions:
 | `max_response_bytes` | limite de corpo lido; o restante é truncado. |
 | `script_timeout_ms` | tempo máximo de cada script. |
 
+**Proposta da próxima release:** `CollectionSettings` passa a definir padrões `tls` e `proxy`, com sobrescritas opcionais por campo em `HttpSettings` (`settings` da requisição). Ausência herda, booleano `false` sobrescreve, `no_proxy: []` limpa a lista e `bypass: true` seleciona conexão direta. Strings aceitam `{{VAR}}`; credenciais usam as variáveis secretas associadas a `SecretRef`. O schema alvo e os exemplos estão em [modelo de transporte](mcp-e-transporte-avancado.md#modelo-de-transporte). Campos preservados como extensão não devem ser considerados executáveis antes de confirmar suporte na versão instalada.
+
 `REQLIVO_OFFLINE=1` (ou `true`) força o modo offline mesmo que a coleção não o habilite.
 
 ## Pasta
@@ -240,7 +242,7 @@ Regras:
 - `provider: env` lê `key` do ambiente do processo.
 - O valor nunca é serializado para a UI, relatório, histórico ou exportação.
 - A UI mostra apenas `definido`/`não definido` e o valor efetivo como `••••••`.
-- `provider: system` e `provider: file` estão declarados no modelo, mas ainda não são implementados no MVP.
+- Na base da 0.4.0, `provider: system` e `provider: file` são apenas declarações do modelo. **Proposta da próxima release:** `file` lê o arquivo indicado por `key`, relativo à raiz da coleção ou absoluto, com permissões restritas; remove apenas um terminador final de linha, relê a cada execução e nunca serializa o conteúdo. `system` permanece uma capacidade independente. Consulte [contrato de arquivo secreto](mcp-e-transporte-avancado.md#provedor-de-segredos-em-arquivo).
 - O valor real só existe em memória durante a resolução/execução.
 
 ## Scripts
@@ -292,4 +294,6 @@ Uma requisição sem testes/asserções que recebe HTTP 404 termina como **execu
 - O manifesto e os itens usam os campos canônicos do OpenCollection sempre que possível.
 - Campos desconhecidos são preservados em blocos `extra` quando o parser consegue representá-los.
 - Importações Postman preservam scripts não executáveis em `extensions.postmanScripts`, com relatório de perdas.
+- Importações OpenAPI (Swagger 2.0, OpenAPI 3.0/3.1, JSON/YAML) convertem operações em arquivos de requisição canônicos e tags/prefixos em pastas. Parâmetros de caminho/query usam `http.params`; headers e cookies usam `http.headers`; bodies JSON/form/multipart usam `http.body`. Respostas e descrição ficam em `docs`, e o original é preservado em `.reqlivo/imports/`.
+- O primeiro servidor gera a variável `baseUrl` em um ambiente novo e sem colisão de nome. Basic/Bearer/API key em header/query geram `http.auth` com credenciais vazias; `security: []` desativa a autenticação da operação. Referências locais são expandidas até 24 níveis; recursos sem equivalente geram avisos/perdas e devem ser revisados.
 - A exportação OpenCollection é “bundled” (`bundled: true` + `items`) e deve ser importada com `reqlivo import opencollection`, não aberta diretamente como diretório.

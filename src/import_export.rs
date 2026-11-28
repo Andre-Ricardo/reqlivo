@@ -13,6 +13,7 @@ pub enum ImportFormat {
     Curl,
     Postman,
     OpenCollection,
+    OpenApi,
 }
 
 impl ImportFormat {
@@ -20,9 +21,10 @@ impl ImportFormat {
         match input.to_ascii_lowercase().as_str() {
             "curl" | "cURL" => Ok(Self::Curl),
             "postman" => Ok(Self::Postman),
+            "openapi" | "swagger" => Ok(Self::OpenApi),
             "opencollection" | "open-collection" | "oc" => Ok(Self::OpenCollection),
             other => Err(Error::Import(format!(
-                "formato de importação desconhecido: '{other}' (use curl, postman ou opencollection)"
+                "formato de importação desconhecido: '{other}' (use curl, postman, openapi ou opencollection)"
             ))),
         }
     }
@@ -31,6 +33,7 @@ impl ImportFormat {
         match self {
             Self::Curl => "curl",
             Self::Postman => "postman",
+            Self::OpenApi => "openapi",
             Self::OpenCollection => "opencollection",
         }
     }
@@ -164,6 +167,7 @@ pub fn import_content(
     match format {
         ImportFormat::Curl => import_curl_into(store, parent, content, &mut report)?,
         ImportFormat::Postman => import_postman_into(store, parent, content, &mut report)?,
+        ImportFormat::OpenApi => import_openapi_into(store, parent, content, &mut report)?,
         ImportFormat::OpenCollection => {
             let value: serde_yaml::Value = serde_yaml::from_str(content)?;
             import_opencollection_value(store, parent, &value, &mut report)?;
@@ -282,6 +286,8 @@ pub fn parse_curl(input: &str, report: &mut ImportReport) -> Result<RequestFile>
     let mut basic: Option<(String, String)> = None;
     let mut get_mode = false;
     let mut follow_redirects = false;
+    let mut proxy: Option<ProxyConfig> = None;
+    let mut tls: Option<TlsConfig> = None;
     let mut index = 0;
     while index < tokens.len() {
         let token = &tokens[index];
@@ -383,8 +389,49 @@ pub fn parse_curl(input: &str, report: &mut ImportReport) -> Result<RequestFile>
                 index += 1;
             }
             "-k" | "--insecure" => {
-                report.loss("cURL", "tls", "flag -k/--insecure não é suportada no MVP");
+                tls.get_or_insert_with(TlsConfig::default)
+                    .insecure_skip_verify = Some(true);
                 index += 1;
+            }
+            "-x" | "--proxy" => {
+                if let Some(proxy_url) = next(index) {
+                    let proxy_url = if proxy_url.contains("://") || proxy_url.contains("{{") {
+                        proxy_url
+                    } else {
+                        format!("http://{proxy_url}")
+                    };
+                    proxy.get_or_insert_with(ProxyConfig::default).url = Some(proxy_url);
+                }
+                index += 2;
+            }
+            "-U" | "--proxy-user" => {
+                if let Some(user) = next(index) {
+                    let (username, password) = user.split_once(':').unwrap_or((&user, ""));
+                    let cfg = proxy.get_or_insert_with(ProxyConfig::default);
+                    cfg.username = Some(username.to_string());
+                    if !password.is_empty() {
+                        cfg.password = Some(password.to_string());
+                    }
+                }
+                index += 2;
+            }
+            "--cacert" => {
+                if let Some(path) = next(index) {
+                    tls.get_or_insert_with(TlsConfig::default).ca_cert_path = Some(path);
+                }
+                index += 2;
+            }
+            "--cert" => {
+                if let Some(path) = next(index) {
+                    tls.get_or_insert_with(TlsConfig::default).client_cert_path = Some(path);
+                }
+                index += 2;
+            }
+            "--key" => {
+                if let Some(path) = next(index) {
+                    tls.get_or_insert_with(TlsConfig::default).client_key_path = Some(path);
+                }
+                index += 2;
             }
             "--url" => {
                 url = next(index);
@@ -501,6 +548,8 @@ pub fn parse_curl(input: &str, report: &mut ImportReport) -> Result<RequestFile>
         runtime: RequestRuntime::default(),
         settings: HttpSettings {
             follow_redirects: Some(follow_redirects),
+            proxy,
+            tls,
             ..HttpSettings::default()
         },
         docs: None,
@@ -513,6 +562,554 @@ pub fn parse_curl(input: &str, report: &mut ImportReport) -> Result<RequestFile>
         request.info.tags = vec!["curl".into()];
     }
     Ok(request)
+}
+
+// OpenAPI: referências locais são resolvidas com limite de profundidade; nunca
+// buscamos arquivos ou URLs externos durante a importação.
+fn oa_resolve(root: &Value, value: &Value, depth: usize) -> Value {
+    if depth > 24 {
+        return Value::Null;
+    }
+    if let Some(reference) = value.get("$ref").and_then(Value::as_str) {
+        return reference
+            .strip_prefix('#')
+            .and_then(|pointer| root.pointer(pointer))
+            .map(|target| oa_resolve(root, target, depth + 1))
+            .unwrap_or(Value::Null);
+    }
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), oa_resolve(root, value, depth + 1)))
+                .collect(),
+        ),
+        Value::Array(list) => Value::Array(
+            list.iter()
+                .map(|v| oa_resolve(root, v, depth + 1))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
+}
+
+fn oa_sample(value: &Value) -> Value {
+    for key in ["example", "default"] {
+        if let Some(example) = value.get(key) {
+            return example.clone();
+        }
+    }
+    if let Some(example) = value
+        .get("examples")
+        .and_then(Value::as_array)
+        .and_then(|v| v.first())
+    {
+        return example.clone();
+    }
+    if let Some(example) = value
+        .get("examples")
+        .and_then(Value::as_object)
+        .and_then(|v| v.values().next())
+        .and_then(|v| v.get("value"))
+    {
+        return example.clone();
+    }
+    if let Some(schema) = value.get("schema") {
+        return oa_sample(schema);
+    }
+    if let Some(example) = value
+        .get("enum")
+        .and_then(Value::as_array)
+        .and_then(|v| v.first())
+    {
+        return example.clone();
+    }
+    if let Some(parts) = value.get("allOf").and_then(Value::as_array) {
+        let mut object = serde_json::Map::new();
+        for part in parts {
+            if let Value::Object(fields) = oa_sample(part) {
+                object.extend(fields);
+            }
+        }
+        return Value::Object(object);
+    }
+    for key in ["oneOf", "anyOf"] {
+        if let Some(first) = value
+            .get(key)
+            .and_then(Value::as_array)
+            .and_then(|v| v.first())
+        {
+            return oa_sample(first);
+        }
+    }
+    if let Some(properties) = value.get("properties").and_then(Value::as_object) {
+        return Value::Object(
+            properties
+                .iter()
+                .map(|(k, v)| (k.clone(), oa_sample(v)))
+                .collect(),
+        );
+    }
+    match value
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("string")
+    {
+        "array" => json!([oa_sample(&value["items"])]),
+        "integer" | "number" => json!(0),
+        "boolean" => json!(false),
+        "object" => json!({}),
+        _ => json!(""),
+    }
+}
+
+fn oa_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        _ => value.to_string(),
+    }
+}
+
+fn oa_server(server: &Value) -> String {
+    let mut url = server["url"]
+        .as_str()
+        .unwrap_or("http://localhost")
+        .to_string();
+    if let Some(vars) = server["variables"].as_object() {
+        for (name, var) in vars {
+            url = url.replace(&format!("{{{name}}}"), &oa_text(&var["default"]));
+        }
+    }
+    url.trim_end_matches('/').to_string()
+}
+
+fn oa_auth(
+    root: &Value,
+    operation: &Value,
+    report: &mut ImportReport,
+    name: &str,
+) -> Option<AuthConfig> {
+    let requirements = operation
+        .get("security")
+        .or_else(|| root.get("security"))?
+        .as_array()?;
+    let Some(requirement) = requirements.first().and_then(Value::as_object) else {
+        return None;
+    };
+    if requirement.is_empty() {
+        return None;
+    }
+    if requirements.len() > 1 || requirement.len() > 1 {
+        report.loss(
+            name,
+            "security",
+            "apenas o primeiro esquema da primeira alternativa é aplicado",
+        );
+    }
+    let scheme_name = requirement.keys().next()?;
+    let scheme = root
+        .pointer("/components/securitySchemes")
+        .or_else(|| root.get("securityDefinitions"))?
+        .get(scheme_name)?;
+    match (
+        scheme["type"].as_str().unwrap_or(""),
+        scheme["scheme"]
+            .as_str()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+    ) {
+        ("basic", _) | ("http", "basic") => Some(AuthConfig::basic("", "")),
+        ("http", "bearer") => Some(AuthConfig::bearer("")),
+        ("apiKey", _) => match scheme["in"].as_str() {
+            Some("header") => Some(AuthConfig::api_key(
+                scheme["name"].as_str().unwrap_or("X-API-Key"),
+                "",
+                ApiKeyPlacement::Header,
+            )),
+            Some("query") => Some(AuthConfig::api_key(
+                scheme["name"].as_str().unwrap_or("api_key"),
+                "",
+                ApiKeyPlacement::Query,
+            )),
+            _ => {
+                report.loss(
+                    name,
+                    "security",
+                    "API key em cookie não suportada por AuthConfig",
+                );
+                None
+            }
+        },
+        _ => {
+            report.loss(
+                name,
+                "security",
+                format!("esquema {scheme_name} não suportado; configure autenticação manualmente"),
+            );
+            None
+        }
+    }
+}
+
+fn oa_body(media: &str, value: &Value) -> Body {
+    let sample = oa_sample(value);
+    let properties = &value["schema"]["properties"];
+    if media == "application/x-www-form-urlencoded" || media == "multipart/form-data" {
+        let data = sample
+            .as_object()
+            .map(|object| {
+                object
+                    .iter()
+                    .map(|(name, value)| FormField {
+                        name: name.clone(),
+                        value: oa_text(value),
+                        kind: Some(
+                            if properties[name]["format"] == "binary"
+                                || properties[name]["type"] == "file"
+                            {
+                                "file"
+                            } else {
+                                "text"
+                            }
+                            .into(),
+                        ),
+                        description: None,
+                        disabled: false,
+                        extra: Extra::new(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if media == "multipart/form-data" {
+            Body::Multipart { data }
+        } else {
+            Body::FormUrlEncoded { data }
+        }
+    } else if media.contains("json") {
+        Body::Json {
+            data: serde_json::to_string_pretty(&sample).unwrap_or_default(),
+        }
+    } else {
+        Body::Text {
+            data: oa_text(&sample),
+        }
+    }
+}
+
+fn import_openapi_into(
+    store: &mut CollectionStore,
+    parent: Option<&str>,
+    content: &str,
+    report: &mut ImportReport,
+) -> Result<()> {
+    let original: Value = serde_yaml::from_str(content)?;
+    let version = original["openapi"]
+        .as_str()
+        .or_else(|| original["swagger"].as_str())
+        .unwrap_or("");
+    if version != "2.0" && !version.starts_with("3.0.") && !version.starts_with("3.1.") {
+        return Err(Error::Import(
+            "esperado Swagger 2.0 ou OpenAPI 3.0/3.1".into(),
+        ));
+    }
+    if !original["paths"].is_object() {
+        return Err(Error::Import("OpenAPI sem objeto paths".into()));
+    }
+    fn check_refs(root: &Value, value: &Value, report: &mut ImportReport) {
+        match value {
+            Value::Object(map) => {
+                if let Some(reference) = map.get("$ref").and_then(Value::as_str) {
+                    report.warnings.push(format!("referência {reference}: somente referências locais acíclicas até 24 níveis são resolvidas"));
+                    if !reference.starts_with('#') || root.pointer(&reference[1..]).is_none() {
+                        report.loss(
+                            reference,
+                            "$ref",
+                            "referência externa ou inexistente não resolvida",
+                        );
+                    }
+                }
+                for value in map.values() {
+                    check_refs(root, value, report);
+                }
+            }
+            Value::Array(list) => {
+                for value in list {
+                    check_refs(root, value, report);
+                }
+            }
+            _ => {}
+        }
+    }
+    check_refs(&original, &original, report);
+    let root = oa_resolve(&original, &original, 0);
+    let base = if version == "2.0" {
+        format!(
+            "{}://{}{}",
+            root["schemes"][0].as_str().unwrap_or("https"),
+            root["host"].as_str().unwrap_or("localhost"),
+            root["basePath"].as_str().unwrap_or("")
+        )
+    } else {
+        oa_server(&root["servers"][0])
+    };
+    let title = root["info"]["title"].as_str().unwrap_or("OpenAPI");
+    let mut env_name = format!("OpenAPI - {title}");
+    let mut suffix = 2;
+    while store
+        .manifest
+        .config
+        .environments
+        .iter()
+        .any(|env| env.name == env_name)
+    {
+        env_name = format!("OpenAPI - {title} ({suffix})");
+        suffix += 1;
+    }
+    store.upsert_environment(
+        &env_name,
+        vec![Variable::plain("baseUrl", base.trim_end_matches('/'))],
+        vec![],
+        None,
+    )?;
+    report.environments_imported += 1;
+    report.warnings.push(format!("selecione o ambiente '{env_name}' para usar baseUrl; exemplos são valores iniciais, não validação de schema"));
+    let mut folders = std::collections::BTreeMap::new();
+    let paths = root["paths"]
+        .as_object()
+        .ok_or_else(|| Error::Import("objeto paths não pôde ser resolvido".into()))?;
+    for (path, item) in paths {
+        if !path.starts_with('/') {
+            continue;
+        }
+        for method in [
+            "get", "post", "put", "patch", "delete", "head", "options", "trace",
+        ] {
+            let Some(operation) = item.get(method).filter(|v| v.is_object()) else {
+                continue;
+            };
+            let name = operation["summary"]
+                .as_str()
+                .or_else(|| operation["operationId"].as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{} {path}", method.to_uppercase()));
+            let folder_name = operation["tags"][0]
+                .as_str()
+                .unwrap_or_else(|| path.split('/').find(|s| !s.is_empty()).unwrap_or("API"));
+            let folder_id = if let Some(id) = folders.get(folder_name) {
+                String::clone(id)
+            } else {
+                let id = store.add_folder(parent, folder_name)?;
+                folders.insert(folder_name.to_string(), id.clone());
+                report.folders_imported += 1;
+                report.imported_ids.push(id.clone());
+                id
+            };
+            let mut request: RequestFile = serde_json::from_value(json!({
+                "info": { "name": name, "type": "http", "seq": 0 },
+                "http": { "method": method.to_uppercase(), "url": format!("{{{{baseUrl}}}}{path}") }
+            }))
+            .map_err(|error| Error::Import(error.to_string()))?;
+            request.info.tags = operation["tags"]
+                .as_array()
+                .map(|v| {
+                    v.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            request.info.description = operation
+                .get("description")
+                .map(|v| serde_yaml::to_value(v).unwrap_or_default());
+            let server = operation["servers"][0]
+                .as_object()
+                .map(|_| &operation["servers"][0])
+                .or_else(|| item["servers"][0].as_object().map(|_| &item["servers"][0]));
+            if let Some(server) = server {
+                request.http.url = format!("{}{path}", oa_server(server));
+            }
+            let mut parameters = std::collections::BTreeMap::new();
+            for source in [item, operation] {
+                if let Some(list) = source["parameters"].as_array() {
+                    for param in list {
+                        parameters.insert((oa_text(&param["in"]), oa_text(&param["name"])), param);
+                    }
+                }
+            }
+            let mut cookies = Vec::new();
+            let mut form = Vec::new();
+            for ((location, key), param) in parameters {
+                let sample = oa_sample(param);
+                let value = oa_text(&sample);
+                let description = param
+                    .get("description")
+                    .map(|v| serde_yaml::to_value(v).unwrap_or_default());
+                match location.as_str() {
+                    "query" | "path" => request.http.params.push(Param {
+                        name: key,
+                        value,
+                        kind: if location == "path" {
+                            ParamKind::Path
+                        } else {
+                            ParamKind::Query
+                        },
+                        description,
+                        disabled: false,
+                        extra: Extra::new(),
+                    }),
+                    "header" => request.http.headers.push(Header {
+                        name: key,
+                        value,
+                        description,
+                        disabled: false,
+                        extra: Extra::new(),
+                    }),
+                    "cookie" => cookies.push(format!(
+                        "{key}={}",
+                        url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+                    )),
+                    "body" => {
+                        request.http.body = Some(oa_body(
+                            operation["consumes"][0]
+                                .as_str()
+                                .or_else(|| root["consumes"][0].as_str())
+                                .unwrap_or("application/json"),
+                            param,
+                        ))
+                    }
+                    "formData" => form.push(FormField {
+                        name: key,
+                        value,
+                        kind: Some(
+                            if param["type"] == "file" {
+                                "file"
+                            } else {
+                                "text"
+                            }
+                            .into(),
+                        ),
+                        description,
+                        disabled: false,
+                        extra: Extra::new(),
+                    }),
+                    _ => report.loss(&name, "parameters", "parâmetro sem localização suportada"),
+                }
+                if param.get("style").is_some()
+                    || param.get("explode").is_some()
+                    || sample.is_array()
+                    || sample.is_object()
+                {
+                    report.loss(
+                        &name,
+                        "parameters",
+                        "serialização avançada de parâmetros não reproduzida; revise o valor",
+                    );
+                }
+            }
+            if !cookies.is_empty() {
+                request.http.headers.push(Header {
+                    name: "Cookie".into(),
+                    value: cookies.join("; "),
+                    description: None,
+                    disabled: false,
+                    extra: Extra::new(),
+                });
+            }
+            if !form.is_empty() {
+                request.http.body = Some(
+                    if operation["consumes"]
+                        .as_array()
+                        .or_else(|| root["consumes"].as_array())
+                        .is_some_and(|v| v.iter().any(|v| v == "multipart/form-data"))
+                    {
+                        Body::Multipart { data: form }
+                    } else {
+                        Body::FormUrlEncoded { data: form }
+                    },
+                );
+            }
+            if version == "2.0"
+                && request.http.body.is_some()
+                && !matches!(request.http.body, Some(Body::Multipart { .. }))
+            {
+                request.http.headers.push(Header {
+                    name: "Content-Type".into(),
+                    value: operation["consumes"][0]
+                        .as_str()
+                        .or_else(|| root["consumes"][0].as_str())
+                        .unwrap_or(
+                            if matches!(request.http.body, Some(Body::FormUrlEncoded { .. })) {
+                                "application/x-www-form-urlencoded"
+                            } else {
+                                "application/json"
+                            },
+                        )
+                        .into(),
+                    description: None,
+                    disabled: false,
+                    extra: Extra::new(),
+                });
+            }
+            if let Some(content) = operation
+                .pointer("/requestBody/content")
+                .and_then(Value::as_object)
+            {
+                if let Some((media, value)) = content
+                    .get_key_value("application/json")
+                    .or_else(|| content.iter().next())
+                {
+                    request.http.body = Some(oa_body(media, value));
+                    if media != "multipart/form-data" {
+                        request.http.headers.push(Header {
+                            name: "Content-Type".into(),
+                            value: media.clone(),
+                            description: None,
+                            disabled: false,
+                            extra: Extra::new(),
+                        });
+                    }
+                    if content.len() > 1 {
+                        report.loss(
+                            &name,
+                            "requestBody.content",
+                            "apenas um tipo de conteúdo é importado",
+                        );
+                    }
+                }
+            }
+            request.http.auth = oa_auth(&root, operation, report, &name);
+            for param in request
+                .http
+                .params
+                .iter()
+                .filter(|param| param.kind == ParamKind::Path)
+            {
+                request.http.url = request
+                    .http
+                    .url
+                    .replace(&format!("{{{}}}", param.name), &format!(":{}", param.name));
+            }
+            request.docs = Some(format!(
+                "{}\n\n## Respostas OpenAPI\n\n```json\n{}\n```",
+                operation["description"].as_str().unwrap_or(""),
+                serde_json::to_string_pretty(&operation["responses"]).unwrap_or_default()
+            ));
+            for field in ["callbacks", "deprecated"] {
+                if operation.get(field).is_some() {
+                    report.loss(
+                        &name,
+                        field,
+                        "preservado no original; sem comportamento de execução",
+                    );
+                }
+            }
+            let payload = store.add_request(Some(&folder_id), request)?;
+            report.requests_imported += 1;
+            report.imported_ids.push(payload.id);
+        }
+    }
+    Ok(())
 }
 
 fn request_name_from_url(url: &str) -> String {
@@ -1385,11 +1982,29 @@ fn sanitize_defaults(defaults: &mut RequestDefaults, item: &str, report: &mut Ex
     sanitize_variables(&mut defaults.variables);
 }
 
+fn sanitize_proxy(proxy: &mut Option<ProxyConfig>, item: &str, report: &mut ExportReport) {
+    let Some(cfg) = proxy else {
+        return;
+    };
+    if let Some(url) = &mut cfg.url {
+        sanitize_url(url, item, report);
+    }
+    if let Some(password) = &cfg.password {
+        if !password.trim().is_empty() && !password.contains("{{") {
+            cfg.password = None;
+            report.warnings.push(format!(
+                "{item}: senha literal de proxy omitida na exportação; use variável ou segredo referenciado"
+            ));
+        }
+    }
+}
+
 fn sanitize_request_for_export(request: &mut RequestFile, item: &str, report: &mut ExportReport) {
     sanitize_url(&mut request.http.url, item, report);
     sanitize_params(&mut request.http.params, item, report);
     sanitize_headers(&mut request.http.headers, item, report);
     sanitize_auth(&mut request.http.auth, item, report);
+    sanitize_proxy(&mut request.settings.proxy, item, report);
 }
 
 fn find_export_manifest(directory: &Path, stem: &str) -> Option<PathBuf> {
@@ -1404,6 +2019,11 @@ fn sanitize_exported_project(destination: &Path, report: &mut ExportReport) -> R
     let mut manifest = store.manifest.clone();
     if let Some(defaults) = &mut manifest.request {
         sanitize_defaults(defaults, "coleção", report);
+    }
+    if let Some(ext) = &mut manifest.extensions.reqlivo {
+        if let Some(settings) = &mut ext.settings {
+            sanitize_proxy(&mut settings.proxy, "coleção", report);
+        }
     }
     for environment in &mut manifest.config.environments {
         sanitize_variables(&mut environment.variables);
@@ -1573,6 +2193,72 @@ fn export_curl(store: &CollectionStore, request_id: Option<&str>) -> Result<Expo
         }
         None => {}
     }
+
+    if let Ok(effective_settings) = store.effective_settings_with(&entry.file) {
+        if let Some(tls) = &effective_settings.tls {
+            if tls.insecure_skip_verify == Some(true) {
+                lines.push("  --insecure".to_string());
+            }
+            if let Some(cacert) = tls
+                .ca_cert_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                lines.push(format!("  --cacert {}", shell_quote(cacert)));
+            }
+            if let Some(cert) = tls
+                .client_cert_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                lines.push(format!("  --cert {}", shell_quote(cert)));
+            }
+            if let Some(key) = tls
+                .client_key_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                lines.push(format!("  --key {}", shell_quote(key)));
+            }
+        }
+        let had_proxy_password = effective_settings
+            .proxy
+            .as_ref()
+            .and_then(|p| p.password.as_deref())
+            .is_some_and(|p| !p.trim().is_empty());
+        let mut proxy = effective_settings.proxy;
+        sanitize_proxy(&mut proxy, &entry.name, &mut report);
+        if let Some(proxy) = &proxy {
+            if !proxy.disabled {
+                if let Some(proxy_url) = proxy
+                    .url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                {
+                    lines.push(format!("  --proxy {}", shell_quote(proxy_url)));
+                    if let Some(username) =
+                        proxy.username.as_deref().filter(|user| !user.is_empty())
+                    {
+                        if let Some(password) =
+                            proxy.password.as_deref().filter(|pass| !pass.is_empty())
+                        {
+                            lines.push(format!(
+                                "  --proxy-user {}",
+                                shell_quote(&format!("{username}:{password}"))
+                            ));
+                        } else if !had_proxy_password {
+                            lines.push(format!("  --proxy-user {}", shell_quote(username)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     report.content = Some(format!("{}\n", lines.join(" \\\n")));
     Ok(report)
 }
@@ -1869,6 +2555,11 @@ fn export_opencollection(store: &CollectionStore) -> Result<ExportReport> {
     if let Some(defaults) = &mut manifest.request {
         sanitize_defaults(defaults, "coleção", &mut report);
     }
+    if let Some(ext) = &mut manifest.extensions.reqlivo {
+        if let Some(settings) = &mut ext.settings {
+            sanitize_proxy(&mut settings.proxy, "coleção", &mut report);
+        }
+    }
     let mut root = serde_yaml::to_value(&manifest)?;
     root["bundled"] = serde_yaml::Value::Bool(true);
     root["items"] = serde_yaml::Value::Sequence(oc_items(store, None, &mut report));
@@ -2020,6 +2711,196 @@ mod tests {
     use crate::store::init_collection;
 
     #[test]
+    fn openapi_json_versions_parameters_security_and_responses() {
+        for version in ["3.0.3", "3.1.0"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = init_collection(dir.path(), "Teste").unwrap();
+            let document = json!({
+                "openapi": version, "info": {"title": "Pets"},
+                "servers": [{"url": "https://{host}/v1", "variables": {"host": {"default": "example.test"}}}],
+                "components": {"securitySchemes": {"token": {"type": "http", "scheme": "bearer"}},
+                    "parameters": {"id": {"name": "id", "in": "path", "schema": {"default": 42}}}},
+                "security": [{"token": []}],
+                "paths": {"/pets/{id}": {"parameters": [{"$ref": "#/components/parameters/id"}, {"name": "q", "in": "query", "example": "old"}],
+                    "get": {"summary": "Pet", "tags": ["Pets"], "parameters": [
+                        {"name": "q", "in": "query", "example": "new"},
+                        {"name": "X-Test", "in": "header", "example": "yes"},
+                        {"name": "session", "in": "cookie", "example": "synthetic"}],
+                        "responses": {"200": {"description": "OK"}}},
+                    "delete": {"security": [], "responses": {"204": {"description": "Deleted"}}}}}
+            });
+            let report = import_content(
+                &mut store,
+                None,
+                ImportFormat::OpenApi,
+                &document.to_string(),
+                Some("api.json"),
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    report.requests_imported,
+                    report.folders_imported,
+                    report.environments_imported
+                ),
+                (2, 2, 1)
+            );
+            assert_eq!(
+                store.manifest.config.environments.last().unwrap().variables[0]
+                    .value
+                    .as_ref()
+                    .unwrap()
+                    .as_text(),
+                "https://example.test/v1"
+            );
+            let get = &store
+                .requests
+                .values()
+                .find(|r| r.file.http.method == "GET")
+                .unwrap()
+                .file;
+            assert_eq!(get.http.url, "{{baseUrl}}/pets/:id");
+            assert!(
+                get.http
+                    .params
+                    .iter()
+                    .any(|p| p.name == "id" && p.value == "42" && p.kind == ParamKind::Path)
+            );
+            assert_eq!(get.http.params.iter().filter(|p| p.name == "q").count(), 1);
+            assert!(
+                get.http
+                    .params
+                    .iter()
+                    .any(|p| p.name == "q" && p.value == "new")
+            );
+            assert!(
+                get.http
+                    .headers
+                    .iter()
+                    .any(|h| h.name == "Cookie" && h.value == "session=synthetic")
+            );
+            assert_eq!(get.http.auth.as_ref().unwrap().mode, AuthMode::Bearer);
+            assert!(get.docs.as_ref().unwrap().contains("OK"));
+            assert!(
+                store
+                    .requests
+                    .values()
+                    .find(|r| r.file.http.method == "DELETE")
+                    .unwrap()
+                    .file
+                    .http
+                    .auth
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn openapi_bodies_examples_refs_and_environment_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = init_collection(dir.path(), "Teste").unwrap();
+        let document = r##"
+openapi: 3.1.0
+info: {title: Bodies}
+servers: [{url: 'http://127.0.0.1:18080'}]
+components:
+  schemas:
+    Pet:
+      type: object
+      properties:
+        name: {type: string, default: Bob}
+paths:
+  /json:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Pet'}
+  /form:
+    post:
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/Pet'}
+  /upload:
+    post:
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: {type: string, format: binary}
+"##;
+        for _ in 0..2 {
+            let report =
+                import_content(&mut store, None, ImportFormat::OpenApi, document, None).unwrap();
+            assert_eq!(report.requests_imported, 3);
+        }
+        assert!(
+            store
+                .manifest
+                .config
+                .environments
+                .iter()
+                .any(|env| env.name == "OpenAPI - Bodies (2)")
+        );
+        assert!(store.requests.values().any(
+            |r| matches!(&r.file.http.body, Some(Body::Json { data }) if data.contains("Bob"))
+        ));
+        assert!(store.requests.values().any(|r| matches!(&r.file.http.body, Some(Body::FormUrlEncoded { data }) if data[0].value == "Bob")));
+        assert!(store.requests.values().any(|r| matches!(&r.file.http.body, Some(Body::Multipart { data }) if data[0].kind.as_deref() == Some("file"))));
+    }
+
+    #[test]
+    fn swagger_yaml_body_auth_and_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = init_collection(dir.path(), "Teste").unwrap();
+        let document = r#"
+swagger: '2.0'
+info: {title: Swagger}
+host: example.test
+basePath: /v2
+schemes: [http]
+securityDefinitions:
+  key: {type: apiKey, name: X-Key, in: header}
+security: [{key: []}]
+paths:
+  /pets:
+    post:
+      parameters:
+        - name: body
+          in: body
+          schema: {type: object, properties: {id: {type: integer, default: 7}}}
+"#;
+        let report = import_content(
+            &mut store,
+            None,
+            ImportFormat::parse("openapi").unwrap(),
+            document,
+            None,
+        )
+        .unwrap();
+        assert_eq!(report.requests_imported, 1);
+        let req = &store.requests.values().next().unwrap().file;
+        assert_eq!(req.http.auth.as_ref().unwrap().key, "X-Key");
+        assert!(matches!(&req.http.body, Some(Body::Json { data }) if data.contains('7')));
+    }
+
+    #[test]
+    fn openapi_rejects_unsupported_versions_without_creating_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = init_collection(dir.path(), "Teste").unwrap();
+        for document in ["{}", "openapi: 3.2.0\npaths: {}", "swagger: '2.0'"] {
+            assert!(
+                import_content(&mut store, None, ImportFormat::OpenApi, document, None).is_err()
+            );
+        }
+        assert!(store.requests.is_empty());
+        assert!(store.folders.is_empty());
+    }
+
+    #[test]
     fn curl_parses_method_headers_body_and_basic_auth() {
         let mut report = ImportReport::new(ImportFormat::Curl, "teste");
         let request = parse_curl(
@@ -2097,5 +2978,52 @@ mod tests {
         let content = report.content.unwrap();
         assert!(!content.contains("literal-secret"));
         assert!(content.contains("Content-Type: application/json"));
+    }
+
+    #[test]
+    fn curl_import_and_export_handles_tls_and_proxy_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = init_collection(dir.path(), "Teste").unwrap();
+        let mut report = ImportReport::new(ImportFormat::Curl, "teste");
+        let parsed = parse_curl(
+            "curl -k -x http://127.0.0.1:8888 -U 'puser:{{proxyPass}}' --cacert certs/ca.pem --cert certs/client.crt --key certs/client.key https://127.0.0.1:18443/echo",
+            &mut report,
+        )
+        .unwrap();
+
+        let tls = parsed.settings.tls.as_ref().unwrap();
+        assert_eq!(tls.insecure_skip_verify, Some(true));
+        assert_eq!(tls.ca_cert_path.as_deref(), Some("certs/ca.pem"));
+        assert_eq!(tls.client_cert_path.as_deref(), Some("certs/client.crt"));
+        assert_eq!(tls.client_key_path.as_deref(), Some("certs/client.key"));
+
+        let proxy = parsed.settings.proxy.as_ref().unwrap();
+        assert_eq!(proxy.url.as_deref(), Some("http://127.0.0.1:8888"));
+        assert_eq!(proxy.username.as_deref(), Some("puser"));
+        assert_eq!(proxy.password.as_deref(), Some("{{proxyPass}}"));
+
+        let payload = store.add_request(None, parsed).unwrap();
+        let exported = export(&store, ExportFormat::Curl, Some(&payload.id)).unwrap();
+        let cmd = exported.content.unwrap();
+        assert!(cmd.contains("--insecure"));
+        assert!(cmd.contains("--cacert 'certs/ca.pem'"));
+        assert!(cmd.contains("--cert 'certs/client.crt'"));
+        assert!(cmd.contains("--key 'certs/client.key'"));
+        assert!(cmd.contains("--proxy 'http://127.0.0.1:8888'"));
+        assert!(cmd.contains("--proxy-user 'puser:{{proxyPass}}'"));
+
+        // Verifica que senha literal de proxy é omitida na exportação com aviso
+        let mut req_literal = store.request(&payload.id).unwrap().file.clone();
+        req_literal.settings.proxy.as_mut().unwrap().password = Some("literal-proxy-secret".into());
+        store.save_request(&payload.id, req_literal, None).unwrap();
+        let exported_sanitized = export(&store, ExportFormat::Curl, Some(&payload.id)).unwrap();
+        let cmd_sanitized = exported_sanitized.content.unwrap();
+        assert!(!cmd_sanitized.contains("literal-proxy-secret"));
+        assert!(
+            exported_sanitized
+                .warnings
+                .iter()
+                .any(|w| w.contains("senha literal de proxy omitida"))
+        );
     }
 }

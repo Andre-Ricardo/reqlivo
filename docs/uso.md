@@ -32,6 +32,8 @@ npm run desktop:dev -- -- --collection minha-api
 
 Consulte [desktop.md](desktop.md) para pré-requisitos e instaladores. **Abrir coleção** seleciona a pasta pelo diálogo nativo. Sem argumentos, o app reabre a última pasta selecionada ou cria uma coleção nos dados locais do aplicativo. Não há servidor da interface nem comando `serve`.
 
+Na interface, **Criar nova coleção** abre um seletor nativo: escolha uma pasta vazia. O app usa `init_collection` para criar a coleção “Minha API” e a torna ativa; pastas com arquivos são recusadas sem sobrescrita. A ação também está disponível na recuperação de uma coleção inválida ou que não pôde ser migrada. Cancelar os diálogos de abertura/criação preserva a coleção atual e os avisos de recuperação. Alterações no editor passam pelo guardião de rascunhos antes da troca.
+
 ## Interface desktop
 
 ### Árvore e editor
@@ -128,6 +130,8 @@ reqlivo --collection minha-api validate --json
 
 `validate` verifica método/URL, JSON/XML inválidos, herança/ciclos de ambientes, referências de segredo e arquivos não suportados. Também há avisos de migração e compatibilidade.
 
+**Proposta da próxima release:** ampliar `validate` para verificar TLS/mTLS, CA, pares certificado/chave, identidade PFX e proxy na coleção e nas requisições. A validação deve indicar o campo e contexto de ambiente sem abrir conexão; não comprova handshake ou login. Consulte o [contrato preventivo](mcp-e-transporte-avancado.md#validação-preventiva).
+
 ### Executar
 
 ```bash
@@ -172,12 +176,15 @@ reqlivo --collection minha-api import curl \
 # arquivo ou diretório
 reqlivo --collection minha-api import curl ./requisicao.sh
 reqlivo --collection minha-api import postman ./collection.json
+reqlivo --collection minha-api import openapi ./openapi.yaml
 reqlivo --collection minha-api import opencollection ./colecao-opencollection
 ```
 
 - O original importado é preservado em `.reqlivo/imports/` quando aplicável.
 - Postman tem relatório de perdas; scripts ficam em `extensions.postmanScripts` e **não são executados**.
 - Use `--folder <fld_...>` para importar dentro de uma pasta.
+- Para criar uma coleção a partir de OpenAPI, inicialize-a com `reqlivo --collection minha-api init --name "Minha API"` e execute `import openapi` com JSON/YAML Swagger 2.0 ou OpenAPI 3.0/3.1. Na interface, escolha **Importar → OpenAPI 2.0/3.x**, selecione o arquivo ou cole a especificação e importe.
+- O importador cria pastas pela primeira tag ou primeiro segmento do caminho, requisições por operação e um ambiente `OpenAPI - <título>` com `baseUrl`. Selecione esse ambiente antes de enviar; ambientes existentes são preservados. Servidores com variáveis usam seus defaults; overrides por operação/caminho ficam na URL da requisição. Configure as credenciais vazias e revise os avisos/perdas do relatório.
 
 ### Exportar
 
@@ -209,7 +216,21 @@ reqlivo --collection minha-api history --limit 10
 
 ## Demonstração
 
-Com o servidor sintético em execução:
+A coleção `examples/demo` usa uma API sintética separada do aplicativo. **O desktop não inicia esse servidor automaticamente.** Dentro de `reqlivo/`, execute em um terminal e mantenha-o aberto:
+
+```bash
+rtk proxy python3 examples/servidor_demo.py
+```
+
+Em outro terminal, abra a coleção de exemplo:
+
+```bash
+rtk proxy npm run desktop:dev -- -- --collection examples/demo
+```
+
+Ao carregar uma coleção ou trocar o ambiente, o desktop verifica as portas TCP dos destinos HTTP/HTTPS loopback (`127.0.0.1`, `localhost`, `::1`), com as variáveis do ambiente selecionado. Se não houver conexão, um banner identifica o destino e oferece **Criar nova coleção** e **Verificar novamente**. Para `examples/demo`, **Iniciar servidor de demonstração** abre instruções com o comando acima e o diretório; depois de iniciar o servidor, clique em **Verificar novamente** e envie **Echo**. A verificação não executa scripts ou requisições HTTP e não comprova autenticação nem saúde dos endpoints. Destinos externos não são consultados preventivamente.
+
+Para testar pela CLI com o mesmo servidor em execução:
 
 ```bash
 # Em um terminal
@@ -223,7 +244,17 @@ reqlivo --collection examples/demo export curl req_4a2b3c4d5e6f7081
 
 Endpoints usados: `/echo`, `/status/404`. O servidor grava requisições em `$SYNTH_LOG` (padrão definido pelo próprio script).
 
+Use somente dados sintéticos. O log padrão é `/tmp/reqlivo-demo.jsonl`; `SYNTH_LOG` permite outro caminho. Para encerrar o servidor, pressione `Ctrl+C` no terminal dele; um envio posterior exibirá erro de conexão até reiniciá-lo.
+
 ## JSON e integração
+
+### MCP, TLS e proxy na próxima release
+
+**Proposta:** iniciar o servidor local explicitamente com `reqlivo --collection minha-api mcp` e configurar no host/IDE o executável e esses argumentos, sem shell intermediário. O processo usa stdio; não é o antigo servidor de interface e não abre listener HTTP. O host faz `initialize`, `notifications/initialized`, `tools/list` e `tools/call`; três resources fornecem manifesto, árvore e ambientes sanitizados. Configurar o servidor não dispara envio de requisições nem chamada a IA externa.
+
+TLS/proxy são definidos no manifesto ou na requisição; variáveis do ambiente selecionado escolhem caminhos, endereço do proxy e referências de segredo. `provider: file` permite arquivo protegido além de `env`. A importação/exportação cURL passa a contemplar `-k`/`--insecure`, `--proxy`, `--proxy-user`, `--cacert`, `--cert` e `--key`, com perdas declaradas e credenciais omitidas na saída. Consulte [MCP e transporte avançado](mcp-e-transporte-avancado.md) antes de usar esses campos; o documento identifica o contrato alvo e os testes pendentes, sem presumir suporte na 0.4.0.
+
+### Automação existente
 
 Use `--json` para automação. Os corpos da ponte IPC usam `camelCase`; os relatórios do runner e os objetos de domínio usam `snake_case`, refletindo o modelo canônico.
 

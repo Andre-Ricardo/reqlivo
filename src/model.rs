@@ -148,6 +148,10 @@ pub struct CollectionSettings {
     pub max_response_bytes: usize,
     #[serde(default = "default_script_timeout")]
     pub script_timeout_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxyConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<TlsConfig>,
     #[serde(flatten, default)]
     pub extra: Extra,
 }
@@ -163,9 +167,39 @@ impl Default for CollectionSettings {
             allow_process_env: false,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             script_timeout_ms: DEFAULT_SCRIPT_TIMEOUT_MS,
+            proxy: None,
+            tls: None,
             extra: Extra::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyConfig {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_proxy: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TlsConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cert_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_key_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insecure_skip_verify: Option<bool>,
 }
 
 fn default_timeout() -> u64 {
@@ -347,6 +381,12 @@ impl RequestFile {
             return Err(crate::error::Error::Validation(
                 "a URL da requisição é obrigatória".into(),
             ));
+        }
+        if let Some(proxy) = &self.settings.proxy {
+            validate_proxy_config(proxy)?;
+        }
+        if let Some(tls) = &self.settings.tls {
+            validate_tls_config(tls)?;
         }
         Ok(())
     }
@@ -861,8 +901,50 @@ pub struct HttpSettings {
         skip_serializing_if = "Option::is_none"
     )]
     pub max_redirects: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxyConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<TlsConfig>,
     #[serde(flatten, default)]
     pub extra: Extra,
+}
+
+pub fn validate_proxy_config(proxy: &ProxyConfig) -> crate::error::Result<()> {
+    if !proxy.disabled {
+        if let Some(url) = &proxy.url {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() && !trimmed.contains("{{") {
+                if !trimmed.starts_with("http://")
+                    && !trimmed.starts_with("https://")
+                    && !trimmed.starts_with("socks5://")
+                    && !trimmed.starts_with("socks5h://")
+                {
+                    return Err(crate::error::Error::Validation(format!(
+                        "URL de proxy inválida '{}': deve iniciar com http://, https:// ou socks5://",
+                        url
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_tls_config(tls: &TlsConfig) -> crate::error::Result<()> {
+    if tls
+        .client_key_path
+        .as_ref()
+        .is_some_and(|path| !path.trim().is_empty())
+        && !tls
+            .client_cert_path
+            .as_ref()
+            .is_some_and(|path| !path.trim().is_empty())
+    {
+        return Err(crate::error::Error::Validation(
+            "client_key_path foi definido sem client_cert_path".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn de_opt_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {

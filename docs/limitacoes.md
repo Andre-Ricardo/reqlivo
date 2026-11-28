@@ -8,8 +8,9 @@ O Reqlivo está em nível **MVP funcional**. As limitações abaixo são intenci
 
 ## Protocolos e formatos
 
-- Somente HTTP. gRPC, WebSocket, SSE, Socket.IO e MCP estão fora do MVP.
-- OpenAPI, Swagger, HAR e WSDL não são importados.
+- Somente HTTP como protocolo de destino. gRPC, WebSocket, SSE e Socket.IO estão fora do MVP. **Proposta da próxima release:** servidor MCP local para expor o núcleo a agentes/IDEs; isso não adiciona outro transporte de API de destino.
+- OpenAPI 3.0/3.1 e Swagger 2.0 são importados de JSON/YAML como subconjunto: primeira tag (ou prefixo do caminho), parâmetros simples, exemplos de bodies e Basic/Bearer/API key. HAR e WSDL não são importados.
+- OpenAPI: referências externas e ciclos não são expandidos; schemas geram exemplos, sem validação. OAuth/OpenID, API key em cookie, combinações de autenticação, serialização avançada, callbacks e múltiplos tipos de conteúdo exigem revisão manual; o relatório aponta perdas. Credenciais ficam vazias para configuração posterior.
 - Insomnia v4/v5 não é um formato nativo de importação.
 - Postman é suportado como subconjunto v2.1: scripts `pm.*` são preservados como dados, não executados; variáveis e recursos sem equivalente geram avisos/perdas.
 - A exportação OpenCollection é “bundled” e destinada a importação; não substitui o diretório de projeto.
@@ -25,7 +26,7 @@ O Reqlivo está em nível **MVP funcional**. As limitações abaixo são intenci
 
 ## Segurança e segredos
 
-- Apenas `provider: env` está implementado. `system` e `file` existem no modelo, mas não resolvem.
+- Na base da 0.4.0, apenas `provider: env` resolve; `system` e `file` são declarados no modelo. **Proposta da próxima release:** resolução de `file` com arquivo protegido e rotação por execução; suporte a `system` continua independente.
 - Valores literais em auth/headers/query são permitidos no projeto, mas a UI avisa e a exportação padrão os omite. Não há scanner de segredos em corpos livres.
 - A redaction cobre nomes/valores conhecidos, variáveis secretas e padrões de logs/relatórios. Conteúdo arbitrário em corpo de resposta ou script só é mascarado quando contém um valor secreto conhecido.
 - A UI opera por IPC local Tauri. Não existe servidor HTTP da interface. O harness de validação em `examples/ui_harness.rs` é exclusivo de teste, não é distribuído e só abre listener quando executado explicitamente.
@@ -67,7 +68,7 @@ O Reqlivo está em nível **MVP funcional**. As limitações abaixo são intenci
 
 - Git integrado, sync, colaboração, contas, nuvem e telemetria.
 - Mock server, plugins de terceiros, IA e temas avançados.
-- OAuth2 completo, certificados de cliente e proxy.
+- OAuth2 completo. Certificados de cliente e proxy são o alvo da próxima release; o [contrato](mcp-e-transporte-avancado.md) e o [plano de aceite](proxima-release/mcp-e-transporte-avancado.md) não substituem evidências da implementação.
 - OpenAPI completo e geração de código.
 - Execução de scripts de terceiros importados.
 
@@ -90,5 +91,5 @@ O Reqlivo está em nível **MVP funcional**. As limitações abaixo são intenci
 1. Executar D-12 no desktop real e validar a 0.4.0 no Windows; a 0.4.0 foi publicada em 2026-11-02, mas a matriz automatizada Linux em WebView real cobriu 11 fluxos na 0.3.0 e não o progresso incremental. Faltam também instalação limpa e auditoria com leitor de tela/WCAG.
 2. Benchmark de reconciliação com 1.000 requisições executado (~12–13 ms por `changes`); decidir se um watcher nativo é necessário. O polling atual atende ao prazo de três segundos nesta medição.
 3. Levar o progresso de resposta ao runner/CLI e adicionar progresso de upload.
-4. OAuth2, certificados e proxy.
+4. Fechar aceite de MCP, TLS/mTLS, proxy, segredos em arquivo e cURL; OAuth2 permanece marco separado.
 5. Expansão de importação/interoperabilidade e tradução de scripts.

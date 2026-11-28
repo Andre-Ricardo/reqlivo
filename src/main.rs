@@ -55,7 +55,7 @@ enum Command {
         #[arg(long)]
         env: Option<String>,
     },
-    /// Importa cURL, Postman ou OpenCollection.
+    /// Importa cURL, Postman, OpenAPI 2.0/3.x ou OpenCollection.
     Import {
         format: String,
         /// Arquivo, diretório OpenCollection ou comando cURL inline.
@@ -89,6 +89,8 @@ enum Command {
         #[command(subcommand)]
         command: MigrationCommand,
     },
+    /// Inicia o servidor Model Context Protocol (MCP) via stdio.
+    Mcp,
 }
 
 #[derive(Subcommand, Debug)]
@@ -642,6 +644,10 @@ async fn execute(cli: Cli) -> reqlivo::Result<i32> {
                     Ok(0)
                 }
             }
+        }
+        Command::Mcp => {
+            reqlivo::mcp::serve_stdio(cli.collection).await?;
+            Ok(0)
         }
     }
 }

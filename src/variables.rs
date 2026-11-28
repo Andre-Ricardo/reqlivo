@@ -2,6 +2,7 @@ use crate::error::{Error, Result};
 use crate::model::{SecretProvider, SecretRef, VarValue, Variable};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 pub const MAX_DEPTH: usize = 10;
 const SECRET_MASK: &str = "••••••";
@@ -62,6 +63,7 @@ pub struct ScopeInput {
     pub secret_refs: Vec<SecretRef>,
     pub environment_name: Option<String>,
     pub allow_process_env: bool,
+    pub collection_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -303,7 +305,7 @@ fn insert_variable(
             find_secret_ref(&input.secret_refs, &variable.name, &input.environment_name);
         match reference {
             Some(reference) => {
-                let (value, error) = resolve_secret(reference);
+                let (value, error) = resolve_secret(reference, input.collection_root.as_deref());
                 values.insert(
                     variable.name.clone(),
                     ResolvedVar {
@@ -367,7 +369,10 @@ fn find_secret_ref<'a>(
     generic
 }
 
-fn resolve_secret(reference: &SecretRef) -> (Option<String>, Option<String>) {
+fn resolve_secret(
+    reference: &SecretRef,
+    collection_root: Option<&Path>,
+) -> (Option<String>, Option<String>) {
     match reference.provider {
         SecretProvider::Env => match std::env::var(&reference.key) {
             Ok(value) => (Some(value), None),
@@ -386,13 +391,30 @@ fn resolve_secret(reference: &SecretRef) -> (Option<String>, Option<String>) {
                 reference.name
             )),
         ),
-        SecretProvider::File => (
-            None,
-            Some(format!(
-                "provedor 'file' ainda não implementado para o segredo '{}'; use provider: env",
-                reference.name
-            )),
-        ),
+        SecretProvider::File => {
+            let key_path = Path::new(&reference.key);
+            let full_path = if key_path.is_absolute() {
+                key_path.to_path_buf()
+            } else if let Some(root) = collection_root {
+                root.join(key_path)
+            } else {
+                key_path.to_path_buf()
+            };
+            match std::fs::read_to_string(&full_path) {
+                Ok(content) => (
+                    Some(content.trim_end_matches(['\r', '\n']).to_string()),
+                    None,
+                ),
+                Err(error) => (
+                    None,
+                    Some(format!(
+                        "segredo '{}' não pôde ser lido do arquivo '{}': {error}",
+                        reference.name,
+                        full_path.display()
+                    )),
+                ),
+            }
+        }
     }
 }
 
@@ -524,5 +546,54 @@ mod tests {
         let token = effective.iter().find(|item| item.name == "token").unwrap();
         assert_eq!(token.value, None);
         assert_eq!(token.display_value.as_deref(), Some(SECRET_MASK));
+    }
+
+    #[test]
+    fn secret_provider_file_reads_and_trims_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret_file = dir.path().join("api-key.txt");
+        std::fs::write(&secret_file, "file-secret-value\r\n").unwrap();
+
+        let reference = SecretRef {
+            name: "apiKey".into(),
+            environment: None,
+            provider: SecretProvider::File,
+            key: "api-key.txt".into(),
+            description: None,
+            extra: Default::default(),
+        };
+        let resolver = Resolver::build(ScopeInput {
+            environments: vec![Variable::secret("apiKey")],
+            secret_refs: vec![reference],
+            collection_root: Some(dir.path().to_path_buf()),
+            ..ScopeInput::default()
+        });
+        assert_eq!(resolver.resolve("{{apiKey}}").unwrap(), "file-secret-value");
+        assert!(
+            resolver
+                .secret_values()
+                .contains(&"file-secret-value".to_string())
+        );
+    }
+
+    #[test]
+    fn secret_provider_file_missing_produces_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let reference = SecretRef {
+            name: "apiKey".into(),
+            environment: None,
+            provider: SecretProvider::File,
+            key: "nonexistent.txt".into(),
+            description: None,
+            extra: Default::default(),
+        };
+        let resolver = Resolver::build(ScopeInput {
+            environments: vec![Variable::secret("apiKey")],
+            secret_refs: vec![reference],
+            collection_root: Some(dir.path().to_path_buf()),
+            ..ScopeInput::default()
+        });
+        let err = resolver.resolve("{{apiKey}}").unwrap_err().to_string();
+        assert!(err.contains("não pôde ser lido do arquivo"));
     }
 }

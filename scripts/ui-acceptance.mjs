@@ -1042,6 +1042,67 @@ async function caseS01(env) {
   await page.screenshot('S-01-renderizacao-incremental');
 }
 
+async function caseU01(env) {
+  const { page, base } = env;
+  await page.navigate(`${base}/?variant=A`);
+  await page.waitForApp();
+  await page.selectRequest(ECHO);
+  await page.waitFor("document.querySelector('#url').value.includes('/echo')");
+
+  // Verifica PrototypeSwitcher e modos de layout (Split / Stack / Focus)
+  assertEqual(
+    await page.evaluate("document.body.dataset.layout"),
+    'split',
+    'variante A ativa layout split',
+  );
+  assert(
+    await page.evaluate("Boolean(document.querySelector('#prototypeSwitcher'))"),
+    'barra de protótipo visível com ?variant=A',
+  );
+
+  // Muda para aba Rede & TLS e configura mTLS + Proxy na requisição
+  await page.click('[data-tab="network"]');
+  await page.waitFor("!document.querySelector('[data-panel=\"network\"]').hidden");
+  await page.setInput('#reqTlsCa', 'certs/ca.pem');
+  await page.setInput('#reqTlsCert', 'certs/client.pem');
+  await page.setInput('#reqTlsKey', 'certs/client.key');
+  await page.setInput('#reqProxyUrl', 'http://127.0.0.1:8888');
+  await page.setInput('#reqProxyNoProxy', 'localhost, 127.0.0.1');
+
+  const badges = await page.evaluate("document.querySelector('#transportBadges')?.textContent || ''");
+  assert(badges.includes('mTLS'), 'badge mTLS exibido');
+  assert(badges.includes('CA Custom'), 'badge CA Custom exibido');
+  assert(badges.includes('Proxy'), 'badge Proxy exibido');
+
+  await page.click('#saveBtn');
+  await page.waitFor(
+    "document.querySelector('#saveState').textContent.trim().startsWith('salvo · revisão')",
+  );
+
+  const saved = await api(base, `/api/requests/${ECHO}`);
+  assertEqual(saved.data.payload.request.settings.tls.caCertPath, 'certs/ca.pem', 'CA salva no YAML');
+  assertEqual(saved.data.payload.request.settings.tls.clientCertPath, 'certs/client.pem', 'Cert mTLS salvo');
+  assertEqual(saved.data.payload.request.settings.proxy.url, 'http://127.0.0.1:8888', 'Proxy salvo');
+
+  // Abre modal MCP e verifica configuração JSON-RPC gerada
+  await page.click('#mcpBtn');
+  await page.waitFor("document.querySelector('#mcpDialog').open");
+  const mcpJson = await page.evaluate("document.querySelector('#mcpConfigJson').textContent");
+  assert(mcpJson.includes('"mcpServers"'), 'configuração MCP presente');
+  await page.click('#mcpDialog button[type="submit"]');
+  await page.waitFor("!document.querySelector('#mcpDialog').open");
+
+  // Testa alternância de layout para Stack e Focus
+  await page.click('#layoutStackBtn');
+  assertEqual(await page.evaluate("document.body.dataset.layout"), 'stack', 'layout stack aplicado');
+  await page.click('#layoutFocusBtn');
+  assertEqual(await page.evaluate("document.body.dataset.layout"), 'focus', 'layout focus aplicado');
+  await page.click('#layoutSplitBtn');
+  assertEqual(await page.evaluate("document.body.dataset.layout"), 'split', 'layout split restaurado');
+
+  await page.screenshot('U-01-layout-rede-tls-mcp');
+}
+
 // ---------------------------------------------------------------------------
 // Execução
 // ---------------------------------------------------------------------------
@@ -1059,6 +1120,7 @@ const CASES = [
   ['E-09', 'manifesto alterado durante edição', caseE09],
   ['G-05', 'foco, teclado e anúncios', caseG05],
   ['S-01', 'renderização incremental e resposta final', caseS01],
+  ['U-01', 'layout split/stack/focus, aba Rede & TLS, proxy e modal MCP', caseU01],
 ];
 
 async function main() {

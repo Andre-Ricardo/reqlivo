@@ -12,6 +12,7 @@ pub mod drafts;
 pub mod error;
 pub mod import_export;
 pub mod log;
+pub mod mcp;
 pub mod migration;
 pub mod model;
 pub mod persist;

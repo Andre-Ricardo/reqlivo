@@ -11,6 +11,7 @@ const LS = {
   environment: 'reqlivo.environment',
   request: 'reqlivo.request',
   expanded: 'reqlivo.expanded',
+  layout: 'reqlivo.layout',
 };
 
 const state = {
@@ -55,6 +56,7 @@ const state = {
   pending: null,
   previousActive: false,
   drafts: [],
+  layoutMode: 'split',
 };
 
 const DRAFT_DEBOUNCE_MS = 2000;
@@ -166,6 +168,8 @@ function defaultSettings() {
     allow_process_env: false,
     max_response_bytes: 10485760,
     script_timeout_ms: 2000,
+    proxy: null,
+    tls: null,
   };
 }
 
@@ -181,6 +185,10 @@ function currentSettings() {
 document.addEventListener('DOMContentLoaded', () => {
   bindStaticEvents();
   $('#openCollectionBtn').addEventListener('click', openCollection);
+  $('#createCollectionBtn').addEventListener('click', createCollection);
+  $('#localTargetCreateBtn').addEventListener('click', createCollection);
+  $('#localTargetRetryBtn').addEventListener('click', checkLocalTargets);
+  $('#demoServerBtn').addEventListener('click', showDemoServerInstructions);
   window.__TAURI__.window.getCurrentWindow().onCloseRequested(async (event) => {
     event.preventDefault();
     if (!state.dirty) {
@@ -218,6 +226,10 @@ async function init() {
     showDialog($('#migrationDialog'));
     return;
   }
+  if (status?.status === 'empty') {
+    showFatal(new Error('Nenhuma coleção ativa. Abra uma pasta ou crie uma nova coleção.'));
+    return;
+  }
   await loadAll();
   startWatcher();
 }
@@ -244,6 +256,7 @@ async function loadAll() {
   renderFolderSelects();
   renderWarnings();
   setStatus('');
+  void checkLocalTargets();
 
   const last = storeGet(LS.request);
   if (last && treeHasRequest(last)) {
@@ -275,6 +288,7 @@ function applySnapshot(snapshot) {
   renderFolderSelects();
   renderWarnings();
   renderSaveState();
+  renderTransportBadges();
 }
 
 function showFatal(error) {
@@ -291,6 +305,8 @@ function showFatal(error) {
     node('p', { class: 'muted' }, 'Verifique se o diretório contém opencollection.yml e abra outra coleção pelo botão Abrir coleção.'),
     node('div', { class: 'empty-actions' },
       node('button', { class: 'btn btn-primary', type: 'button', onclick: () => window.location.reload() }, 'Recarregar'),
+      createCollectionButton(),
+      node('button', { class: 'btn', type: 'button', onclick: openCollection }, 'Abrir coleção'),
     ),
   );
   toast(error.message, 'error');
@@ -611,6 +627,7 @@ function ensureRequestArrays() {
   request.runtime.scripts = request.runtime.scripts || [];
   request.runtime.assertions = request.runtime.assertions || [];
   request.info.tags = request.info.tags || [];
+  request.settings = request.settings || {};
 }
 
 function renderRequest() {
@@ -631,6 +648,8 @@ function renderRequest() {
   renderAuth();
   renderScripts();
   renderAssertions();
+  renderNetwork();
+  renderTransportBadges();
   renderResponsePlaceholder();
   updateLocalWarnings();
 }
@@ -1346,6 +1365,11 @@ function renderMigrationScreen(status) {
   state.pending = status;
   state.previousActive = Boolean(status.previousActive);
   const inspection = status.inspection;
+  $('#migrationSubtitle').textContent = status.status !== 'pending'
+    ? 'Inspeções e operações de migração desta coleção.'
+    : inspection?.required
+      ? 'A coleção precisa de uma migração confirmada antes de abrir.'
+      : 'A coleção não pôde ser aberta. Inspecione, abra outra pasta ou crie uma nova coleção.';
   const summary = $('#migrationSummary');
   const files = $('#migrationFiles');
   clear(summary);
@@ -1353,13 +1377,18 @@ function renderMigrationScreen(status) {
   files.hidden = true;
   $('#migrationResult').hidden = true;
   $('#migrationCloseBtn').hidden = !state.previousActive;
-  $('#migrationCancelBtn').textContent = state.previousActive ? 'Cancelar e manter coleção atual' : 'Fechar';
+  $('#migrationCancelBtn').textContent = state.previousActive ? 'Cancelar e manter coleção atual' : 'Voltar';
   const planId = inspection?.planId || null;
   const revision = inspection?.revision || null;
   state.pendingPlan = planId ? { planId, revision } : null;
   $('#migrationApplyBtn').disabled = !planId;
   if (status.error) {
     summary.append(node('p', { class: 'error-text' }, status.error));
+  }
+  if (status.status === 'pending') {
+    summary.append(node('p', {}, 'Você também pode criar uma coleção em uma pasta vazia ou abrir outra pasta.'),
+      node('div', { class: 'empty-actions' }, createCollectionButton(),
+        node('button', { class: 'btn', type: 'button', onclick: openCollection }, 'Abrir coleção')));
   }
   if (status.root) {
     summary.append(node('p', { class: 'muted' }, `Coleção: ${status.root}`));
@@ -1623,6 +1652,7 @@ async function sendCurrent() {
       if (data.run.status === 'error' || data.run.status === 'failed' || data.run.status === 'cancelled') {
         const detail = data.run.error?.message || data.run.tests?.find((test) => !test.passed)?.message;
         toast(detail || 'A requisição não passou.', 'warn', 6000);
+        if (data.run.error) void checkLocalTargets();
       }
     }
   } catch (error) {
@@ -2033,6 +2063,176 @@ function renderAssertions() {
       }, '✕'),
     ));
   }
+}
+
+/* ----------------------------- Rede & TLS ------------------------------ */
+
+function renderTransportBadges() {
+  const container = $('#transportBadges');
+  if (!container) return;
+  clear(container);
+  if (!state.current) return;
+  const colSettings = currentSettings();
+  const reqSettings = state.current.request.settings || {};
+  const tls = { ...(colSettings.tls || {}), ...(reqSettings.tls || {}) };
+  const proxy = reqSettings.proxy || colSettings.proxy || null;
+  if (tls.clientCertPath || tls.clientKeyPath) {
+    container.append(node('span', { class: 'badge badge-ok', title: 'mTLS ativo (certificado de cliente configurado)' }, 'mTLS'));
+  }
+  if (tls.caCertPath) {
+    container.append(node('span', { class: 'badge badge-info', title: `CA customizada: ${tls.caCertPath}` }, 'CA Custom'));
+  }
+  if (tls.insecureSkipVerify) {
+    container.append(node('span', { class: 'badge badge-offline', title: 'Verificação de certificado TLS desabilitada' }, 'TLS Inseguro'));
+  }
+  if (proxy && !proxy.disabled && proxy.url) {
+    container.append(node('span', { class: 'badge badge-info', title: `Proxy ativo: ${proxy.url}` }, 'Proxy'));
+  } else if (proxy && proxy.disabled) {
+    container.append(node('span', { class: 'badge', title: 'Proxy explicitamente desativado nesta requisição' }, 'Sem Proxy'));
+  }
+}
+
+function renderNetwork() {
+  const container = $('#networkEditor');
+  if (!container || !state.current) return;
+  clear(container);
+  const request = state.current.request;
+  request.settings = request.settings || {};
+  const s = request.settings;
+  const tls = s.tls || {};
+  const proxy = s.proxy || {};
+
+  const syncTls = (updater) => {
+    request.settings.tls = request.settings.tls || {};
+    updater(request.settings.tls);
+    const t = request.settings.tls;
+    if (!t.caCertPath && !t.clientCertPath && !t.clientKeyPath && (t.insecureSkipVerify === undefined || t.insecureSkipVerify === null)) {
+      delete request.settings.tls;
+    }
+    markDirty();
+    renderTransportBadges();
+  };
+
+  const syncProxy = (updater) => {
+    request.settings.proxy = request.settings.proxy || {};
+    updater(request.settings.proxy);
+    const p = request.settings.proxy;
+    if (!p.disabled && !p.url && !p.username && !p.password && (!p.noProxy || !p.noProxy.length)) {
+      delete request.settings.proxy;
+    }
+    markDirty();
+    renderTransportBadges();
+  };
+
+  container.append(
+    node('div', { class: 'network-cards' },
+      node('div', { class: 'network-card' },
+        node('h3', {}, 'Certificados TLS / mTLS'),
+        node('p', { class: 'hint' }, 'Deixe em branco para herdar os certificados da coleção.'),
+        node('div', { class: 'form-grid form-grid-2' },
+          node('label', {}, 'CA customizada (PEM)',
+            node('input', {
+              id: 'reqTlsCa',
+              value: tls.caCertPath || '',
+              placeholder: 'certs/ca.pem ou {{CA_CERT}}',
+              oninput: (e) => syncTls((t) => { t.caCertPath = e.target.value.trim() || null; }),
+            })),
+          node('label', {}, 'Verificação TLS',
+            node('select', {
+              id: 'reqTlsVerify',
+              onchange: (e) => syncTls((t) => {
+                t.insecureSkipVerify = e.target.value === 'inherit' ? null : e.target.value === 'insecure';
+              }),
+            },
+            node('option', { value: 'inherit', selected: tls.insecureSkipVerify === undefined || tls.insecureSkipVerify === null }, 'herdar da coleção'),
+            node('option', { value: 'strict', selected: tls.insecureSkipVerify === false }, 'validar certificado (padrão seguro)'),
+            node('option', { value: 'insecure', selected: tls.insecureSkipVerify === true }, 'ignorar verificação (insecure_skip_verify)'))),
+          node('label', {}, 'Certificado de cliente mTLS (PEM)',
+            node('input', {
+              id: 'reqTlsCert',
+              value: tls.clientCertPath || '',
+              placeholder: 'certs/client.pem',
+              oninput: (e) => syncTls((t) => { t.clientCertPath = e.target.value.trim() || null; }),
+            })),
+          node('label', {}, 'Chave privada de cliente mTLS (PEM)',
+            node('input', {
+              id: 'reqTlsKey',
+              value: tls.clientKeyPath || '',
+              placeholder: 'certs/client.key',
+              oninput: (e) => syncTls((t) => { t.clientKeyPath = e.target.value.trim() || null; }),
+            })),
+        ),
+      ),
+      node('div', { class: 'network-card' },
+        node('h3', {}, 'Proxy HTTP/HTTPS e Opções de Transporte'),
+        node('p', { class: 'hint' }, 'Sobrescreve o proxy da coleção. Em modo offline, proxies externos são bloqueados.'),
+        node('label', { class: 'check-row' },
+          node('input', {
+            id: 'reqProxyDisabled',
+            type: 'checkbox',
+            checked: Boolean(proxy.disabled),
+            onchange: (e) => syncProxy((p) => { p.disabled = e.target.checked; }),
+          }),
+          'Desativar proxy nesta requisição (conexão direta / bypass)'),
+        node('div', { class: 'form-grid form-grid-2' },
+          node('label', {}, 'URL do Proxy',
+            node('input', {
+              id: 'reqProxyUrl',
+              value: proxy.url || '',
+              placeholder: 'http://127.0.0.1:8888 ou {{PROXY_URL}}',
+              oninput: (e) => syncProxy((p) => { p.url = e.target.value.trim() || null; }),
+            })),
+          node('label', {}, 'Exceções (no_proxy, vírgula)',
+            node('input', {
+              id: 'reqProxyNoProxy',
+              value: (proxy.noProxy || []).join(', '),
+              placeholder: 'localhost, 127.0.0.1',
+              oninput: (e) => syncProxy((p) => { p.noProxy = splitComma(e.target.value); }),
+            })),
+          node('label', {}, 'Usuário do Proxy',
+            node('input', {
+              id: 'reqProxyUser',
+              value: proxy.username || '',
+              placeholder: '{{PROXY_USER}}',
+              oninput: (e) => syncProxy((p) => { p.username = e.target.value.trim() || null; }),
+            })),
+          node('label', {}, 'Senha do Proxy',
+            node('input', {
+              id: 'reqProxyPass',
+              value: proxy.password || '',
+              placeholder: '{{PROXY_PASS}} (prefira variável secreta)',
+              oninput: (e) => syncProxy((p) => { p.password = e.target.value || null; }),
+            })),
+          node('label', {}, 'Timeout da requisição (ms)',
+            node('input', {
+              id: 'reqTimeout',
+              type: 'number',
+              min: '0',
+              step: '100',
+              value: s.timeout ?? '',
+              placeholder: 'herdar da coleção',
+              oninput: (e) => {
+                s.timeout = e.target.value.trim() === '' ? null : Number(e.target.value);
+                markDirty();
+              },
+            })),
+          node('label', {}, 'Máx. redirecionamentos',
+            node('input', {
+              id: 'reqMaxRedirects',
+              type: 'number',
+              min: '0',
+              max: '50',
+              value: s.maxRedirects ?? '',
+              placeholder: 'herdar da coleção',
+              oninput: (e) => {
+                s.maxRedirects = e.target.value.trim() === '' ? null : Number(e.target.value);
+                markDirty();
+              },
+            })),
+        ),
+      ),
+    ),
+  );
 }
 
 /* ----------------------------- Resposta -------------------------------- */
@@ -2684,6 +2884,61 @@ async function openCollection() {
   } catch (error) { toast(String(error), 'error', 7000); }
 }
 
+function createCollectionButton() {
+  return node('button', { class: 'btn', type: 'button', 'data-create-collection': '', onclick: createCollection }, 'Criar nova coleção');
+}
+
+async function createCollection() {
+  if (state.sendId || state.runId) {
+    toast('Conclua ou cancele a execução antes de trocar de coleção.', 'warn');
+    return;
+  }
+  if (!await guardNavigation('Criar outra coleção com alterações não salvas?')) return;
+  try {
+    const status = await hostInvoke('create_collection');
+    if (status) window.location.reload();
+  } catch (error) {
+    toast(`Não foi possível criar a coleção: ${String(error)}. Selecione uma pasta vazia.`, 'error', 9000);
+  }
+}
+
+let localTargetCheck = 0;
+let demoDirectory = null;
+async function checkLocalTargets() {
+  const check = ++localTargetCheck;
+  try {
+    const status = await hostInvoke('local_target_status', { environment: state.environment || null });
+    if (check !== localTargetCheck || !status) return;
+    demoDirectory = status.demoDirectory || null;
+    $('#demoServerBtn').hidden = !status.demo;
+    const unavailable = status.unavailable || [];
+    $('#localTargetBanner').hidden = !unavailable.length;
+    $('#localTargetText').textContent = unavailable.length
+      ? `Servidor local inacessível em ${unavailable.join(', ')}. ${status.demo ? 'A coleção de exemplo precisa do servidor de demonstração em execução.' : 'Inicie sua API local ou crie uma nova coleção.'}`
+      : '';
+  } catch (error) {
+    if (check === localTargetCheck) toast(`Não foi possível verificar os destinos locais: ${String(error)}`, 'warn', 7000);
+  }
+}
+
+function showDemoServerInstructions() {
+  let dialog = $('#demoServerDialog');
+  if (!dialog) {
+    dialog = node('dialog', { id: 'demoServerDialog', class: 'dialog', 'aria-labelledby': 'demoServerTitle' },
+      node('form', { method: 'dialog', class: 'dialog-body' },
+        node('h2', { id: 'demoServerTitle' }, 'Iniciar servidor de demonstração'),
+        node('p', {}, 'O aplicativo não inicia o servidor automaticamente. Em um terminal, abra o diretório reqlivo e execute:'),
+        node('pre', {}, node('code', {}, 'python3 examples/servidor_demo.py')),
+        node('p', { id: 'demoServerDirectory', class: 'hint' }),
+        node('p', {}, 'Mantenha esse terminal aberto. O servidor escuta em http://127.0.0.1:18080. Depois, use “Verificar novamente” e envie a requisição. Para encerrar o servidor, pressione Ctrl+C no terminal.'),
+        node('p', { class: 'hint' }, 'Use apenas dados sintéticos: o servidor registra as requisições em /tmp/reqlivo-demo.jsonl, salvo se SYNTH_LOG definir outro caminho.'),
+        node('button', { class: 'btn btn-primary', type: 'submit' }, 'Entendi')));
+    document.body.append(dialog);
+  }
+  $('#demoServerDirectory').textContent = demoDirectory ? `Diretório da demonstração: ${demoDirectory}` : '';
+  showDialog(dialog);
+}
+
 function renderReport(box, report, title) {
   clear(box);
   box.append(node('h3', {}, `${title} · ${report.format}`));
@@ -2738,14 +2993,18 @@ function editEnvironment(name) {
   const environments = state.environments?.environments || [];
   const existing = environments.find((environment) => environment.name === name);
   const refs = state.environments?.secretRefs || [];
-  const variables = (existing?.variables || []).map((variable) => ({
-    name: variable.name,
-    value: variable.secret ? '' : variableText(variable.value),
-    secret: Boolean(variable.secret),
-    disabled: Boolean(variable.disabled),
-    key: (refs.find((reference) => reference.name === variable.name && reference.environment === name) || {}).key || '',
-    available: (refs.find((reference) => reference.name === variable.name && reference.environment === name) || {}).available,
-  }));
+  const variables = (existing?.variables || []).map((variable) => {
+    const ref = refs.find((reference) => reference.name === variable.name && reference.environment === name) || {};
+    return {
+      name: variable.name,
+      value: variable.secret ? '' : variableText(variable.value),
+      secret: Boolean(variable.secret),
+      disabled: Boolean(variable.disabled),
+      key: ref.key || '',
+      provider: ref.provider || 'env',
+      available: ref.available,
+    };
+  });
   state.envEditing = {
     originalName: existing ? existing.name : null,
     name: existing ? existing.name : '',
@@ -2816,16 +3075,23 @@ function renderEnvEditor() {
       }, '✕'),
     ));
     if (variable.secret) {
-      const reference = node('div', { class: 'kv-row kv-row-simple' },
+      const provider = variable.provider || 'env';
+      const reference = node('div', { class: 'kv-row' },
         node('span', { class: 'muted', 'aria-hidden': 'true' }, '↳'),
+        node('select', {
+          'aria-label': 'Provedor do segredo',
+          onchange: (event) => { variable.provider = event.target.value; renderEnvEditor(); },
+        },
+        node('option', { value: 'env', selected: provider === 'env' }, 'provider: env'),
+        node('option', { value: 'file', selected: provider === 'file' }, 'provider: file')),
         node('input', {
           value: variable.key || '',
-          placeholder: 'variável do processo, ex.: REQLIVO_API_TOKEN',
+          placeholder: provider === 'file' ? 'caminho do arquivo, ex.: .secrets/api.token' : 'variável do processo, ex.: REQLIVO_API_TOKEN',
           'aria-label': 'Chave da referência do segredo',
           oninput: (event) => { variable.key = event.target.value; },
         }),
         node('span', { class: variable.available ? 'badge badge-ok' : 'badge badge-secret' }, variable.available ? 'definido' : 'não definido'),
-        node('span', { class: 'hint' }, 'provider: env'),
+        node('span', { class: 'hint' }, provider === 'file' ? 'arquivo local' : 'ambiente'),
       );
       container.append(reference);
     }
@@ -2873,7 +3139,7 @@ async function saveEnvironment() {
     secretRefs: secretVariables.map((variable) => ({
       name: variable.name.trim(),
       key: variable.key.trim(),
-      provider: 'env',
+      provider: variable.provider || 'env',
     })),
     extends: editing.extends.trim() || null,
     makeDefault: $('#envDefault').checked,
@@ -2940,6 +3206,17 @@ function openSettings() {
   $('#setFollowRedirects').checked = settings.follow_redirects;
   $('#setOffline').checked = settings.offline_only;
   $('#setAllowProcessEnv').checked = settings.allow_process_env;
+  const tls = settings.tls || {};
+  $('#setTlsCa').value = tls.caCertPath || '';
+  $('#setTlsCert').value = tls.clientCertPath || '';
+  $('#setTlsKey').value = tls.clientKeyPath || '';
+  $('#setTlsInsecure').checked = Boolean(tls.insecureSkipVerify);
+  const proxy = settings.proxy || {};
+  $('#setProxyUrl').value = proxy.url || '';
+  $('#setProxyNoProxy').value = (proxy.noProxy || []).join(', ');
+  $('#setProxyUser').value = proxy.username || '';
+  $('#setProxyPass').value = proxy.password || '';
+  $('#setProxyDisabled').checked = Boolean(proxy.disabled);
   renderEnvironmentSelectors();
   $('#setDefaultEnv').value = state.snapshot?.default_environment || settings.default_environment || '';
   $('#settingsResult').hidden = true;
@@ -2947,6 +3224,32 @@ function openSettings() {
 }
 
 async function saveSettings() {
+  const tlsCa = $('#setTlsCa').value.trim();
+  const tlsCert = $('#setTlsCert').value.trim();
+  const tlsKey = $('#setTlsKey').value.trim();
+  const tlsInsecure = $('#setTlsInsecure').checked;
+  const hasTls = Boolean(tlsCa || tlsCert || tlsKey || tlsInsecure);
+  const tls = hasTls ? {
+    caCertPath: tlsCa || null,
+    clientCertPath: tlsCert || null,
+    clientKeyPath: tlsKey || null,
+    insecureSkipVerify: tlsInsecure ? true : null,
+  } : null;
+
+  const proxyUrl = $('#setProxyUrl').value.trim();
+  const proxyNoProxy = splitComma($('#setProxyNoProxy').value);
+  const proxyUser = $('#setProxyUser').value.trim();
+  const proxyPass = $('#setProxyPass').value;
+  const proxyDisabled = $('#setProxyDisabled').checked;
+  const hasProxy = Boolean(proxyUrl || proxyNoProxy.length || proxyUser || proxyPass || proxyDisabled);
+  const proxy = hasProxy ? {
+    disabled: proxyDisabled,
+    url: proxyUrl || null,
+    username: proxyUser || null,
+    password: proxyPass || null,
+    noProxy: proxyNoProxy,
+  } : null;
+
   const settings = {
     ...currentSettings(),
     default_timeout_ms: Number($('#setTimeout').value) || 0,
@@ -2956,6 +3259,8 @@ async function saveSettings() {
     follow_redirects: $('#setFollowRedirects').checked,
     offline_only: $('#setOffline').checked,
     allow_process_env: $('#setAllowProcessEnv').checked,
+    tls,
+    proxy,
   };
   try {
     await api('/api/settings', {
@@ -2969,6 +3274,7 @@ async function saveSettings() {
     await refreshSnapshot();
     state.settingsRevision = state.snapshot?.manifest_revision || null;
     $('#offlineBadge').hidden = !state.health?.offline && !settings.offline_only;
+    renderTransportBadges();
     toast('Configurações salvas.');
   } catch (error) {
     if (error.status === 409) {
@@ -2978,6 +3284,88 @@ async function saveSettings() {
     }
     toast(error.message, 'error', 7000);
   }
+}
+
+function openMcp() {
+  const root = state.snapshot?.root || '.';
+  const config = {
+    mcpServers: {
+      reqlivo: {
+        command: 'reqlivo',
+        args: ['--collection', root, 'mcp'],
+      },
+    },
+  };
+  $('#mcpConfigJson').textContent = JSON.stringify(config, null, 2);
+  showDialog($('#mcpDialog'));
+}
+
+function setLayoutMode(mode) {
+  const valid = ['split', 'stack', 'focus'].includes(mode) ? mode : 'split';
+  state.layoutMode = valid;
+  document.body.dataset.layout = valid;
+  storeSet(LS.layout, valid);
+  for (const btn of $$('[data-layout-btn]')) {
+    const active = btn.dataset.layoutBtn === valid;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+
+function initLayoutAndVariant() {
+  const params = new URLSearchParams(window.location.search);
+  const variant = (params.get('variant') || '').toUpperCase();
+  if (variant === 'A') {
+    setLayoutMode('split');
+    mountPrototypeBar(variant);
+    return;
+  }
+  if (variant === 'B') {
+    setLayoutMode('stack');
+    mountPrototypeBar(variant);
+    return;
+  }
+  if (variant === 'C') {
+    setLayoutMode('focus');
+    mountPrototypeBar(variant);
+    return;
+  }
+  const saved = storeGet(LS.layout) || 'split';
+  setLayoutMode(saved);
+}
+
+function mountPrototypeBar(currentVariant) {
+  let bar = $('#prototypeSwitcher');
+  if (bar) bar.remove();
+  const variants = [
+    { key: 'A', label: 'A · Split Studio (Lado a lado)' },
+    { key: 'B', label: 'B · Classic Stack (Empilhado)' },
+    { key: 'C', label: 'C · Compact Focus (Sem sidebar)' },
+  ];
+  const idx = Math.max(0, variants.findIndex((item) => item.key === currentVariant));
+  const current = variants[idx];
+  const go = (nextKey) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('variant', nextKey);
+    window.history.replaceState({}, '', url.toString());
+    initLayoutAndVariant();
+  };
+  bar = node('div', { id: 'prototypeSwitcher', class: 'prototype-switcher', role: 'region', 'aria-label': 'Seletor de protótipo de layout' },
+    node('button', {
+      type: 'button',
+      class: 'btn btn-small',
+      'aria-label': 'Variante anterior',
+      onclick: () => go(variants[(idx - 1 + variants.length) % variants.length].key),
+    }, '←'),
+    node('span', { class: 'prototype-label' }, `Protótipo UI: ${current.label}`),
+    node('button', {
+      type: 'button',
+      class: 'btn btn-small',
+      'aria-label': 'Próxima variante',
+      onclick: () => go(variants[(idx + 1) % variants.length].key),
+    }, '→'),
+  );
+  document.body.append(bar);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -3061,6 +3449,19 @@ function bindStaticEvents() {
   $('#draftsBtn').addEventListener('click', openDrafts);
   $('#trashBtn').addEventListener('click', openTrash);
   $('#migrationsBtn').addEventListener('click', openMigrations);
+  $('#mcpBtn')?.addEventListener('click', openMcp);
+  $('#copyMcpConfigBtn')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('#mcpConfigJson').textContent || '');
+      toast('Configuração MCP copiada.');
+    } catch (_) {
+      toast('Não foi possível copiar o JSON.', 'error');
+    }
+  });
+  for (const btn of $$('[data-layout-btn]')) {
+    btn.addEventListener('click', () => setLayoutMode(btn.dataset.layoutBtn));
+  }
+  initLayoutAndVariant();
 
   $('#externalCompareBtn').addEventListener('click', () => openConflictForCurrent().catch((error) => toast(error.message, 'error')));
   $('#externalReloadBtn').addEventListener('click', async () => {
@@ -3126,6 +3527,7 @@ function bindStaticEvents() {
   $('#environment').addEventListener('change', (event) => {
     state.environment = event.target.value || null;
     storeSet(LS.environment, state.environment);
+    void checkLocalTargets();
   });
 
   $('#saveBtn').addEventListener('click', saveCurrent);
@@ -3216,7 +3618,8 @@ function bindStaticEvents() {
     const file = event.target.files?.[0];
     if (!file) return;
     $('#importContent').value = await file.text();
-    if (file.name.endsWith('.yml') || file.name.endsWith('.yaml')) $('#importFormat').value = 'opencollection';
+    if (/^\s*(?:["']?(?:openapi|swagger)["']?)\s*:/m.test($('#importContent').value) || /"(?:openapi|swagger)"\s*:/.test($('#importContent').value)) $('#importFormat').value = 'openapi';
+    else if (file.name.endsWith('.yml') || file.name.endsWith('.yaml')) $('#importFormat').value = 'opencollection';
     else if (file.name.endsWith('.json')) $('#importFormat').value = 'postman';
   });
   $('#doImportBtn').addEventListener('click', runImport);

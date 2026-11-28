@@ -41,6 +41,10 @@ pub struct PreparedRequest {
     pub body: PreparedBody,
     #[serde(skip)]
     pub secret_values: Vec<String>,
+    #[serde(skip)]
+    pub resolved_proxy: Option<crate::model::ProxyConfig>,
+    #[serde(skip)]
+    pub resolved_tls: Option<crate::model::TlsConfig>,
 }
 
 impl PreparedRequest {
@@ -53,8 +57,9 @@ impl PreparedRequest {
     ) -> Result<Self> {
         let scope = store.scope_input_with(request_id, request, environment, runtime)?;
         let resolver = Resolver::build(scope);
-        let settings = store.effective_settings_with(request)?;
+        let mut settings = store.effective_settings_with(request)?;
         let mut secret_values = resolver.secret_values();
+        settings.resolve_templates(&resolver, &mut secret_values)?;
 
         let mut url = resolver.resolve(&request.http.url)?;
         if url.trim().is_empty() {
@@ -229,6 +234,8 @@ impl PreparedRequest {
             effective_variables: resolver.effective(),
             body,
             secret_values,
+            resolved_proxy: settings.proxy,
+            resolved_tls: settings.tls,
         })
     }
 

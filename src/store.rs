@@ -161,7 +161,7 @@ pub struct ScopedHeader {
     pub origin: String,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct EffectiveSettings {
     pub timeout_ms: u64,
     pub follow_redirects: bool,
@@ -170,6 +170,61 @@ pub struct EffectiveSettings {
     pub offline_only: bool,
     pub max_response_bytes: usize,
     pub script_timeout_ms: u64,
+    pub proxy: Option<ProxyConfig>,
+    pub tls: Option<TlsConfig>,
+    pub collection_root: PathBuf,
+}
+
+impl EffectiveSettings {
+    pub fn resolve_templates(
+        &mut self,
+        resolver: &crate::variables::Resolver,
+        secret_values: &mut Vec<String>,
+    ) -> Result<()> {
+        if let Some(proxy) = &mut self.proxy {
+            if let Some(url) = &mut proxy.url {
+                if !url.trim().is_empty() {
+                    *url = resolver.resolve(url)?;
+                }
+            }
+            if let Some(username) = &mut proxy.username {
+                if !username.trim().is_empty() {
+                    *username = resolver.resolve(username)?;
+                }
+            }
+            if let Some(password) = &mut proxy.password {
+                if !password.trim().is_empty() {
+                    *password = resolver.resolve(password)?;
+                    if password.len() >= 4 {
+                        secret_values.push(password.clone());
+                    }
+                }
+            }
+            for item in &mut proxy.no_proxy {
+                if !item.trim().is_empty() {
+                    *item = resolver.resolve(item)?;
+                }
+            }
+        }
+        if let Some(tls) = &mut self.tls {
+            if let Some(ca) = &mut tls.ca_cert_path {
+                if !ca.trim().is_empty() {
+                    *ca = resolver.resolve(ca)?;
+                }
+            }
+            if let Some(cert) = &mut tls.client_cert_path {
+                if !cert.trim().is_empty() {
+                    *cert = resolver.resolve(cert)?;
+                }
+            }
+            if let Some(key) = &mut tls.client_key_path {
+                if !key.trim().is_empty() {
+                    *key = resolver.resolve(key)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl CollectionStore {
@@ -669,6 +724,7 @@ impl CollectionStore {
             secret_refs,
             environment_name: environment.map(str::to_string),
             allow_process_env: self.manifest.settings().allow_process_env,
+            collection_root: Some(self.root.clone()),
         })
     }
 
@@ -679,6 +735,32 @@ impl CollectionStore {
 
     pub fn effective_settings_with(&self, request: &RequestFile) -> Result<EffectiveSettings> {
         let collection = self.manifest.settings();
+        let proxy = match &request.settings.proxy {
+            Some(req_proxy) => Some(req_proxy.clone()),
+            None => collection.proxy.clone(),
+        };
+        let tls = match (&request.settings.tls, &collection.tls) {
+            (Some(req_tls), Some(col_tls)) => Some(TlsConfig {
+                ca_cert_path: req_tls
+                    .ca_cert_path
+                    .clone()
+                    .or_else(|| col_tls.ca_cert_path.clone()),
+                client_cert_path: req_tls
+                    .client_cert_path
+                    .clone()
+                    .or_else(|| col_tls.client_cert_path.clone()),
+                client_key_path: req_tls
+                    .client_key_path
+                    .clone()
+                    .or_else(|| col_tls.client_key_path.clone()),
+                insecure_skip_verify: req_tls
+                    .insecure_skip_verify
+                    .or(col_tls.insecure_skip_verify),
+            }),
+            (Some(req_tls), None) => Some(req_tls.clone()),
+            (None, Some(col_tls)) => Some(col_tls.clone()),
+            (None, None) => None,
+        };
         Ok(EffectiveSettings {
             timeout_ms: request
                 .settings
@@ -699,6 +781,9 @@ impl CollectionStore {
                     .unwrap_or(false),
             max_response_bytes: collection.max_response_bytes,
             script_timeout_ms: collection.script_timeout_ms,
+            proxy,
+            tls,
+            collection_root: self.root.clone(),
         })
     }
 
@@ -1480,6 +1565,18 @@ impl CollectionStore {
                     ));
                 }
             }
+            if let Some(settings) = &extension.settings {
+                if let Some(proxy) = &settings.proxy {
+                    if let Err(error) = validate_proxy_config(proxy) {
+                        issues.push(format!("coleção: {error}"));
+                    }
+                }
+                if let Some(tls) = &settings.tls {
+                    if let Err(error) = validate_tls_config(tls) {
+                        issues.push(format!("coleção: {error}"));
+                    }
+                }
+            }
         }
         for request in self.requests.values() {
             if request.file.http.url.contains("{{") {
@@ -1490,6 +1587,16 @@ impl CollectionStore {
             }
             if request.file.http.url.trim().is_empty() {
                 issues.push(format!("{}: URL vazia", request.rel_path));
+            }
+            if let Some(proxy) = &request.file.settings.proxy {
+                if let Err(error) = validate_proxy_config(proxy) {
+                    issues.push(format!("{}: {error}", request.rel_path));
+                }
+            }
+            if let Some(tls) = &request.file.settings.tls {
+                if let Err(error) = validate_tls_config(tls) {
+                    issues.push(format!("{}: {error}", request.rel_path));
+                }
             }
             if let Some(Body::Json { data }) = &request.file.http.body {
                 if !data.trim().is_empty()
@@ -1813,5 +1920,90 @@ mod tests {
     fn unused_helper_is_kept_for_import() {
         let dir = tempfile::tempdir().unwrap();
         assert!(find_manifest_in_parent(dir.path()).is_none());
+    }
+
+    #[test]
+    fn effective_settings_inherits_and_merges_proxy_and_tls() {
+        let (_dir, mut store) = temp_collection();
+        let mut settings = store.manifest.settings();
+        settings.proxy = Some(ProxyConfig {
+            disabled: false,
+            url: Some("http://127.0.0.1:8080".into()),
+            username: Some("col-user".into()),
+            password: None,
+            no_proxy: vec!["localhost".into()],
+        });
+        settings.tls = Some(TlsConfig {
+            ca_cert_path: Some("certs/col-ca.pem".into()),
+            client_cert_path: Some("certs/col-client.crt".into()),
+            client_key_path: Some("certs/col-client.key".into()),
+            insecure_skip_verify: Some(false),
+        });
+        store.update_settings(settings, Some("dev".into())).unwrap();
+
+        let payload = store
+            .create_request(None, "Echo", "GET", "https://127.0.0.1/echo")
+            .unwrap();
+
+        // Sem override na requisição, herda da coleção
+        let eff = store.effective_settings(&payload.id).unwrap();
+        assert_eq!(
+            eff.proxy.as_ref().unwrap().url.as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        assert_eq!(
+            eff.tls.as_ref().unwrap().ca_cert_path.as_deref(),
+            Some("certs/col-ca.pem")
+        );
+
+        // Com override parcial de TLS e desativação de proxy na requisição
+        let mut req = payload.request.clone();
+        req.settings.proxy = Some(ProxyConfig {
+            disabled: true,
+            ..Default::default()
+        });
+        req.settings.tls = Some(TlsConfig {
+            ca_cert_path: Some("certs/req-ca.pem".into()),
+            insecure_skip_verify: Some(true),
+            ..Default::default()
+        });
+        let eff2 = store.effective_settings_with(&req).unwrap();
+        assert!(eff2.proxy.as_ref().unwrap().disabled);
+        let tls2 = eff2.tls.as_ref().unwrap();
+        assert_eq!(tls2.ca_cert_path.as_deref(), Some("certs/req-ca.pem"));
+        assert_eq!(
+            tls2.client_cert_path.as_deref(),
+            Some("certs/col-client.crt")
+        );
+        assert_eq!(tls2.insecure_skip_verify, Some(true));
+    }
+
+    #[test]
+    fn validate_detects_invalid_proxy_and_tls() {
+        let (_dir, mut store) = temp_collection();
+        let payload = store
+            .create_request(None, "Echo", "GET", "https://127.0.0.1/echo")
+            .unwrap();
+        let mut req = payload.request.clone();
+        req.settings.proxy = Some(ProxyConfig {
+            disabled: false,
+            url: Some("ftp://invalid-scheme:8080".into()),
+            ..Default::default()
+        });
+        req.settings.tls = Some(TlsConfig {
+            client_key_path: Some("only-key.pem".into()),
+            ..Default::default()
+        });
+        assert!(req.validate().is_err());
+
+        // Inserindo diretamente na memória para testar store.validate()
+        store.requests.get_mut(&payload.id).unwrap().file = req;
+        let issues = store.validate();
+        assert!(issues.iter().any(|i| i.contains("URL de proxy inválida")));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("client_key_path foi definido sem client_cert_path"))
+        );
     }
 }

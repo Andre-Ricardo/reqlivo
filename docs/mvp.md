@@ -81,6 +81,10 @@ Legenda: **Entregue** = há implementação e teste automatizado ou validação 
 
 ## Verificação automatizada
 
+### Evolução de transporte e MCP
+
+**Proposta.** A próxima release acrescenta o servidor MCP local, transporte TLS/mTLS/proxy, resolução de segredos em arquivo e cURL enriquecido. O [plano de aceite](proxima-release/mcp-e-transporte-avancado.md) separa essas capacidades da matriz histórica acima. As linhas AC existentes não comprovam as novas combinações de proxy/TLS, permissões de arquivo ou sessão MCP; exigir evidências específicas antes de classificá-las como entregues.
+
 ```bash
 cargo test
 ```
@@ -131,5 +135,5 @@ Para a 0.4.0, o caso D-12 de resposta incremental foi adicionado ao mesmo script
 3. O benchmark de 1.000 requisições foi executado; decidir se um watcher nativo é necessário. O polling atual mediu ~12–13 ms por consulta e atende ao prazo de três segundos nesta medição.
 4. Levar o progresso de resposta ao runner/CLI e adicionar progresso de upload (AC-21).
 5. Ampliar importação (OpenAPI/HAR) e tradução de scripts Postman.
-6. Adicionar OAuth2, certificados e proxy como evolução pós-MVP.
+6. Entregar os [contratos de MCP e transporte avançado](mcp-e-transporte-avancado.md): CA/mTLS PEM/PFX, proxy, segredos em arquivo, cURL e validação preventiva; OAuth2 continua evolução separada.
 7. Realizar auditoria com leitor de tela/WCAG e validar manualmente a instalação em máquinas limpas; a matriz Linux automatizada e o benchmark já foram executados.

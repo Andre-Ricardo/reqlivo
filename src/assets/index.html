@@ -17,26 +17,33 @@
         <small id="collectionName">carregando…</small>
       </span>
     </div>
+    <div class="global-search">
+      <span aria-hidden="true">⌕</span>
+      <label class="sr-only" for="treeSearch">Buscar na coleção</label>
+      <input id="treeSearch" type="search" placeholder="Buscar na coleção…" autocomplete="off">
+      <kbd>Ctrl K</kbd>
+    </div>
     <div class="topbar-actions">
-      <button type="button" id="openCollectionBtn" class="btn">Abrir coleção</button>
-      <label class="env-picker" for="environment">
-        <span>Ambiente</span>
-        <select id="environment" aria-label="Ambiente ativo"></select>
-      </label>
       <span id="offlineBadge" class="badge badge-offline" hidden>Offline</span>
-      <button type="button" id="newRequestBtn" class="btn">+ Requisição</button>
-      <button type="button" id="newFolderBtn" class="btn">+ Pasta</button>
-      <button type="button" id="runnerBtn" class="btn">Runner</button>
-      <button type="button" id="environmentsBtn" class="btn">Ambientes</button>
-      <button type="button" id="importBtn" class="btn">Importar</button>
-      <button type="button" id="exportBtn" class="btn">Exportar</button>
-      <button type="button" id="validateBtn" class="btn">Validar</button>
-      <button type="button" id="trashBtn" class="btn">Lixeira</button>
-      <button type="button" id="migrationsBtn" class="btn">Migrações</button>
-      <button type="button" id="settingsBtn" class="btn btn-icon" aria-label="Configurações da coleção" title="Configurações">⚙</button>
-      <button type="button" id="helpBtn" class="btn btn-icon" aria-label="Ajuda e atalhos" title="Ajuda">?</button>
+      <details class="session-menu">
+        <summary aria-label="Menu da sessão local" title="Sessão local">⋮</summary>
+        <div class="session-card">
+          <strong>Seu espaço local</strong>
+          <p>Sem conta. Sua coleção fica neste dispositivo.</p>
+          <span class="hint">Ctrl+K buscar · Ctrl+S salvar · Ctrl+Enter enviar</span>
+        </div>
+      </details>
     </div>
   </header>
+
+  <div id="localTargetBanner" class="banner" role="status" aria-live="polite" hidden>
+    <span id="localTargetText" class="banner-text"></span>
+    <span class="banner-actions">
+      <button type="button" id="demoServerBtn" class="btn btn-small" hidden>Iniciar servidor de demonstração</button>
+      <button type="button" id="localTargetRetryBtn" class="btn btn-small">Verificar novamente</button>
+      <button type="button" id="localTargetCreateBtn" class="btn btn-small">Criar nova coleção</button>
+    </span>
+  </div>
 
   <div id="externalBanner" class="banner" role="status" aria-live="polite" hidden>
     <span id="externalBannerText" class="banner-text"></span>
@@ -48,12 +55,33 @@
   </div>
 
   <div class="layout">
+    <nav class="navigation-drawer" aria-label="Ferramentas da coleção">
+      <p class="nav-heading">Espaço de trabalho</p>
+      <button type="button" id="openCollectionBtn" class="btn nav-item"><span aria-hidden="true">▣</span>Abrir coleção</button>
+      <button type="button" id="createCollectionBtn" class="btn nav-item">Criar nova coleção</button>
+      <button type="button" id="runnerBtn" class="btn nav-item"><span aria-hidden="true">▷</span>Runner</button>
+      <button type="button" id="environmentsBtn" class="btn nav-item"><span aria-hidden="true">◎</span>Ambientes</button>
+      <p class="nav-heading">Coleção</p>
+      <button type="button" id="importBtn" class="btn nav-item"><span aria-hidden="true">↙</span>Importar</button>
+      <button type="button" id="exportBtn" class="btn nav-item"><span aria-hidden="true">↗</span>Exportar</button>
+      <button type="button" id="validateBtn" class="btn nav-item"><span aria-hidden="true">✓</span>Validar</button>
+      <button type="button" id="trashBtn" class="btn nav-item"><span aria-hidden="true">♲</span>Lixeira</button>
+      <button type="button" id="migrationsBtn" class="btn nav-item"><span aria-hidden="true">⇄</span>Migrações</button>
+      <div class="nav-utilities">
+        <button type="button" id="mcpBtn" class="btn nav-item" title="Servidor Model Context Protocol (MCP)"><span aria-hidden="true">⌘</span>MCP</button>
+        <button type="button" id="settingsBtn" class="btn nav-item" aria-label="Configurações da coleção"><span aria-hidden="true">⚙</span>Configurações</button>
+        <button type="button" id="helpBtn" class="btn nav-item" aria-label="Ajuda e atalhos"><span aria-hidden="true">?</span>Ajuda</button>
+      </div>
+    </nav>
     <aside class="sidebar" aria-label="Coleção">
       <div class="search-row">
-        <label class="sr-only" for="treeSearch">Filtrar requisições</label>
-        <input id="treeSearch" type="search" placeholder="Filtrar (Ctrl+K)" autocomplete="off">
+        <h2>Requisições</h2>
         <button type="button" id="reloadBtn" class="btn btn-icon" title="Recarregar coleção" aria-label="Recarregar coleção">↻</button>
       </div>
+      <label class="env-picker" for="environment">
+        <span>Ambiente ativo</span>
+        <select id="environment" aria-label="Ambiente ativo"></select>
+      </label>
       <nav id="tree" class="tree" aria-label="Árvore de pastas e requisições"></nav>
       <div class="sidebar-footer">
         <span id="collectionRoot" class="muted ellipsis"></span>
@@ -90,9 +118,15 @@
             <div class="request-meta">
               <span id="requestPath" class="muted"></span>
               <span id="saveState" class="save-state" role="status" aria-live="polite"></span>
+              <span id="transportBadges" class="transport-badges"></span>
             </div>
           </div>
           <div class="header-actions">
+            <div class="layout-toggle" role="group" aria-label="Modo de layout">
+              <button type="button" id="layoutSplitBtn" class="btn btn-small" data-layout-btn="split" title="Editor e resposta lado a lado">Split</button>
+              <button type="button" id="layoutStackBtn" class="btn btn-small" data-layout-btn="stack" title="Editor e resposta empilhados">Stack</button>
+              <button type="button" id="layoutFocusBtn" class="btn btn-small" data-layout-btn="focus" title="Modo foco sem barra lateral">Foco</button>
+            </div>
             <button type="button" id="saveBtn" class="btn">Salvar</button>
             <button type="button" id="deleteRequestBtn" class="btn btn-danger">Excluir</button>
           </div>
@@ -119,6 +153,8 @@
         </div>
         <div id="requestWarnings" class="inline-warnings" hidden></div>
 
+      <div id="requestWorkspace" class="request-workspace">
+        <div class="request-editor-pane">
         <div class="tabs" role="tablist" aria-label="Editor da requisição">
           <button type="button" role="tab" class="tab is-active" data-tab="params" aria-selected="true">Params</button>
           <button type="button" role="tab" class="tab" data-tab="headers" aria-selected="false">Headers</button>
@@ -126,6 +162,7 @@
           <button type="button" role="tab" class="tab" data-tab="auth" aria-selected="false">Auth</button>
           <button type="button" role="tab" class="tab" data-tab="scripts" aria-selected="false">Scripts</button>
           <button type="button" role="tab" class="tab" data-tab="tests" aria-selected="false">Testes</button>
+          <button type="button" role="tab" class="tab" data-tab="network" aria-selected="false">Rede &amp; TLS</button>
           <button type="button" role="tab" class="tab" data-tab="docs" aria-selected="false">Docs</button>
         </div>
 
@@ -191,6 +228,13 @@
             <div id="testsEditor" class="kv-editor"></div>
           </div>
 
+          <div class="tab-panel" data-panel="network" role="tabpanel" hidden>
+            <div class="panel-head">
+              <div><h2>Transporte, Certificados TLS/mTLS e Proxy</h2><p>Sobrescreva configurações da coleção para esta requisição. Caminhos aceitam arquivos relativos à coleção e variáveis <code>{{VAR}}</code>.</p></div>
+            </div>
+            <div id="networkEditor" class="network-editor"></div>
+          </div>
+
           <div class="tab-panel" data-panel="docs" role="tabpanel" hidden>
             <div class="panel-head">
               <div><h2>Documentação e tags</h2><p>Tags alimentam o filtro do runner. Documentação fica no arquivo da requisição.</p></div>
@@ -200,6 +244,7 @@
             <label class="field-label" for="docsInput">Documentação</label>
             <textarea id="docsInput" class="code-editor" rows="12" placeholder="Notas, exemplos e critérios de aceite desta requisição."></textarea>
           </div>
+        </div>
         </div>
 
         <section class="response-panel" aria-label="Resposta">
@@ -219,8 +264,14 @@
             <p class="muted">Envie a requisição para ver a resposta, os metadados, os testes e os logs redigidos.</p>
           </div>
         </section>
+      </div>
       </section>
     </main>
+  </div>
+
+  <div class="creation-fabs" role="group" aria-label="Criar na coleção">
+    <button type="button" id="newFolderBtn" class="btn fab fab-secondary">+ Pasta</button>
+    <button type="button" id="newRequestBtn" class="btn btn-primary fab">+ Requisição</button>
   </div>
 
   <dialog id="runnerDialog" class="dialog dialog-wide">
@@ -252,13 +303,13 @@
     </form>
     <div class="dialog-body">
       <div class="form-grid form-grid-3">
-        <label>Formato<select id="importFormat"><option value="curl">cURL</option><option value="postman">Postman v2.1</option><option value="opencollection">OpenCollection</option></select></label>
+        <label>Formato<select id="importFormat"><option value="curl">cURL</option><option value="postman">Postman v2.1</option><option value="opencollection">OpenCollection</option><option value="openapi">OpenAPI 2.0/3.x</option></select></label>
         <label>Pasta de destino<select id="importParent"><option value="">raiz</option></select></label>
         <label>Arquivo<input id="importFile" type="file" accept=".json,.yml,.yaml,.txt"></label>
       </div>
       <label class="field-label" for="importContent">Conteúdo ou comando cURL</label>
       <textarea id="importContent" class="code-editor" rows="8" spellcheck="false" placeholder="curl http://127.0.0.1:18080/echo"></textarea>
-      <label class="field-label" for="importPath">Ou caminho local (diretório OpenCollection, arquivo Postman/cURL)</label>
+      <label class="field-label" for="importPath">Ou caminho local (diretório OpenCollection, arquivo Postman/cURL/OpenAPI)</label>
       <input id="importPath" type="text" placeholder="/caminho/para/colecao">
       <div class="dialog-actions">
         <button type="button" id="doImportBtn" class="btn btn-primary">Importar</button>
@@ -321,22 +372,43 @@
     </div>
   </dialog>
 
-  <dialog id="settingsDialog" class="dialog">
+  <dialog id="settingsDialog" class="dialog dialog-wide">
     <form method="dialog" class="dialog-head">
-      <div><h2>Configurações</h2><p>Preferências ficam em <code>extensions.reqlivo.settings</code>.</p></div>
+      <div><h2>Configurações da coleção, TLS e Proxy</h2><p>Preferências ficam em <code>extensions.reqlivo.settings</code> e são herdadas pelas requisições.</p></div>
       <button type="submit" class="btn btn-icon" aria-label="Fechar configurações">✕</button>
     </form>
     <div class="dialog-body">
+      <h3 class="section-heading">Execução e limites</h3>
       <div class="form-grid form-grid-2">
         <label>Timeout padrão (ms)<input id="setTimeout" type="number" min="0" step="100"></label>
         <label>Timeout de script (ms)<input id="setScriptTimeout" type="number" min="50" max="60000" step="50"></label>
         <label>Máximo de redirecionamentos<input id="setRedirects" type="number" min="0" max="50"></label>
         <label>Tamanho máximo da resposta (bytes)<input id="setMaxResponse" type="number" min="1024" step="1024"></label>
         <label>Ambiente padrão<select id="setDefaultEnv"><option value="">nenhum</option></select></label>
-        <label class="check-row"><input type="checkbox" id="setFollowRedirects"> Seguir redirecionamentos</label>
-        <label class="check-row"><input type="checkbox" id="setOffline"> Modo offline (somente loopback/privado)</label>
-        <label class="check-row"><input type="checkbox" id="setAllowProcessEnv"> Permitir <code>{{VAR}}</code> do processo</label>
+        <div>
+          <label class="check-row"><input type="checkbox" id="setFollowRedirects"> Seguir redirecionamentos</label>
+          <label class="check-row"><input type="checkbox" id="setOffline"> Modo offline (somente loopback/privado)</label>
+          <label class="check-row"><input type="checkbox" id="setAllowProcessEnv"> Permitir <code>{{VAR}}</code> do processo</label>
+        </div>
       </div>
+
+      <h3 class="section-heading">Certificados TLS / mTLS (padrão da coleção)</h3>
+      <div class="form-grid form-grid-3">
+        <label>CA customizada (PEM)<input id="setTlsCa" type="text" placeholder="certs/ca.pem ou {{CA_PATH}}"></label>
+        <label>Certificado de cliente (PEM)<input id="setTlsCert" type="text" placeholder="certs/client.pem"></label>
+        <label>Chave privada do cliente (PEM)<input id="setTlsKey" type="text" placeholder="certs/client.key"></label>
+      </div>
+      <label class="check-row"><input type="checkbox" id="setTlsInsecure"> Ignorar verificação de certificado TLS (<code>insecure_skip_verify</code> — apenas diagnóstico)</label>
+
+      <h3 class="section-heading">Proxy HTTP/HTTPS (padrão da coleção)</h3>
+      <div class="form-grid form-grid-2">
+        <label>URL do Proxy<input id="setProxyUrl" type="text" placeholder="http://127.0.0.1:8888 ou {{PROXY_URL}}"></label>
+        <label>Hosts sem proxy (<code>no_proxy</code>, separados por vírgula)<input id="setProxyNoProxy" type="text" placeholder="localhost, 127.0.0.1, .interno.local"></label>
+        <label>Usuário do Proxy<input id="setProxyUser" type="text" placeholder="{{PROXY_USER}}"></label>
+        <label>Senha do Proxy<input id="setProxyPass" type="text" placeholder="{{PROXY_PASS}}"></label>
+      </div>
+      <label class="check-row"><input type="checkbox" id="setProxyDisabled"> Desativar proxy na coleção (ignorar proxy do ambiente)</label>
+
       <div class="dialog-actions"><button type="button" id="saveSettingsBtn" class="btn btn-primary">Salvar configurações</button></div>
       <div id="settingsResult" class="report-box" hidden></div>
     </div>
@@ -456,6 +528,47 @@
         <button type="button" id="migrationInspectBtn" class="btn">Inspecionar novamente</button>
       </div>
       <div id="migrationResult" class="report-box" role="status" aria-live="polite" hidden></div>
+    </div>
+  </dialog>
+
+  <dialog id="mcpDialog" class="dialog dialog-wide" aria-labelledby="mcpTitle">
+    <form method="dialog" class="dialog-head">
+      <div><h2 id="mcpTitle">Servidor MCP (Model Context Protocol)</h2><p>Integre esta coleção OpenCollection com agentes de IA e IDEs via JSON-RPC 2.0 sobre <code>stdio</code>, com redaction automática de segredos.</p></div>
+      <button type="submit" class="btn btn-icon" aria-label="Fechar MCP">✕</button>
+    </form>
+    <div class="dialog-body">
+      <div class="report-box">
+        <h3>Configuração para Claude Desktop / Cursor / OpenCode / VS Code</h3>
+        <p class="hint">O servidor MCP roda localmente sem abrir portas de rede e respeita <code>offline_only</code>.</p>
+        <pre id="mcpConfigJson" class="code-editor" style="min-height:8.5rem;margin-top:0.5rem"></pre>
+        <div class="dialog-actions">
+          <button type="button" id="copyMcpConfigBtn" class="btn btn-primary btn-small">Copiar JSON MCP</button>
+        </div>
+      </div>
+      <div class="help-grid" style="margin-top:0.8rem">
+        <div class="report-box">
+          <h3>Tools expostas (11)</h3>
+          <ul class="plain-list">
+            <li><code>collection_info</code> · metadados e contagens</li>
+            <li><code>list_requests</code> · lista filtrável por tag/pasta</li>
+            <li><code>get_request</code> · requisição com segredos redigidos</li>
+            <li><code>create_request</code> / <code>update_request</code> / <code>delete_request</code></li>
+            <li><code>send_request</code> / <code>run_collection</code> · execução HTTP local</li>
+            <li><code>list_environments</code> / <code>validate_collection</code></li>
+            <li><code>configure_tls_proxy</code> · políticas TLS, mTLS e Proxy</li>
+          </ul>
+        </div>
+        <div class="report-box">
+          <h3>Resources &amp; Prompts</h3>
+          <ul class="plain-list">
+            <li><code>reqlivo://collection/manifest</code></li>
+            <li><code>reqlivo://collection/tree</code></li>
+            <li><code>reqlivo://collection/environments</code></li>
+            <li><code>reqlivo://collection/history</code></li>
+            <li>Prompts: <code>inspect_collection</code> e <code>debug_request</code></li>
+          </ul>
+        </div>
+      </div>
     </div>
   </dialog>
 

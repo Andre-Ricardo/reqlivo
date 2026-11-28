@@ -163,6 +163,15 @@ pub async fn send(prepared: PreparedRequest, options: TransportOptions) -> Resul
     send_with_progress(prepared, options, None).await
 }
 
+fn resolve_path(collection_root: &std::path::Path, raw_path: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(raw_path);
+    if path.is_absolute() || collection_root.as_os_str().is_empty() {
+        path.to_path_buf()
+    } else {
+        collection_root.join(path)
+    }
+}
+
 pub async fn send_with_progress(
     prepared: PreparedRequest,
     options: TransportOptions,
@@ -176,6 +185,15 @@ pub async fn send_with_progress(
             return Err(Error::Offline(prepared.display_url.clone()));
         }
     }
+
+    let effective_proxy = prepared
+        .resolved_proxy
+        .as_ref()
+        .or(options.settings.proxy.as_ref());
+    let effective_tls = prepared
+        .resolved_tls
+        .as_ref()
+        .or(options.settings.tls.as_ref());
 
     let redirect_policy = if !options.settings.follow_redirects {
         reqwest::redirect::Policy::none()
@@ -200,6 +218,135 @@ pub async fn send_with_progress(
     if options.settings.timeout_ms > 0 {
         builder = builder.timeout(Duration::from_millis(options.settings.timeout_ms));
     }
+
+    if let Some(tls) = effective_tls {
+        if tls.insecure_skip_verify == Some(true) {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
+        if let Some(ca_path) = tls
+            .ca_cert_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            let full_path = resolve_path(&options.settings.collection_root, ca_path);
+            let pem_bytes = std::fs::read(&full_path).map_err(|error| Error::Network {
+                category: ErrorCategory::Tls,
+                message: format!(
+                    "não foi possível ler o certificado CA '{}': {error}",
+                    full_path.display()
+                ),
+            })?;
+            let certs = reqwest::Certificate::from_pem_bundle(&pem_bytes).map_err(|error| {
+                Error::Network {
+                    category: ErrorCategory::Tls,
+                    message: format!(
+                        "certificado CA PEM inválido em '{}': {error}",
+                        full_path.display()
+                    ),
+                }
+            })?;
+            if certs.is_empty() {
+                return Err(Error::Network {
+                    category: ErrorCategory::Tls,
+                    message: format!(
+                        "nenhum certificado CA encontrado em '{}'",
+                        full_path.display()
+                    ),
+                });
+            }
+            for cert in certs {
+                builder = builder.add_root_certificate(cert);
+            }
+        }
+        let cert_path = tls
+            .client_cert_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty());
+        let key_path = tls
+            .client_key_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty());
+        if cert_path.is_none() && key_path.is_some() {
+            return Err(Error::Network {
+                category: ErrorCategory::Tls,
+                message: "chave privada do cliente (client_key_path) configurada sem certificado (client_cert_path)".into(),
+            });
+        }
+        if let Some(cert_path) = cert_path {
+            let full_cert = resolve_path(&options.settings.collection_root, cert_path);
+            let mut combined_pem = std::fs::read(&full_cert).map_err(|error| Error::Network {
+                category: ErrorCategory::Tls,
+                message: format!(
+                    "não foi possível ler o certificado do cliente '{}': {error}",
+                    full_cert.display()
+                ),
+            })?;
+            if let Some(key_path) = key_path {
+                let full_key = resolve_path(&options.settings.collection_root, key_path);
+                let key_bytes = std::fs::read(&full_key).map_err(|error| Error::Network {
+                    category: ErrorCategory::Tls,
+                    message: format!(
+                        "não foi possível ler a chave privada do cliente '{}': {error}",
+                        full_key.display()
+                    ),
+                })?;
+                if !combined_pem.ends_with(b"\n") {
+                    combined_pem.push(b'\n');
+                }
+                combined_pem.extend_from_slice(&key_bytes);
+            }
+            let identity =
+                reqwest::Identity::from_pem(&combined_pem).map_err(|error| Error::Network {
+                    category: ErrorCategory::Tls,
+                    message: format!(
+                        "identidade TLS (certificado/chave privada) inválida em '{}': {error}",
+                        full_cert.display()
+                    ),
+                })?;
+            builder = builder.identity(identity);
+        }
+    }
+
+    if let Some(proxy) = effective_proxy {
+        if proxy.disabled {
+            builder = builder.no_proxy();
+        } else if let Some(proxy_url) = proxy
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+        {
+            if options.settings.offline_only {
+                let parsed_proxy = url::Url::parse(proxy_url).map_err(|error| Error::Network {
+                    category: ErrorCategory::Proxy,
+                    message: format!("URL de proxy inválida '{proxy_url}': {error}"),
+                })?;
+                if !is_local_destination(&parsed_proxy) {
+                    return Err(Error::Offline(crate::redact::redact_url(
+                        proxy_url,
+                        &prepared.secret_values,
+                    )));
+                }
+            }
+            let mut req_proxy = reqwest::Proxy::all(proxy_url).map_err(|error| Error::Network {
+                category: ErrorCategory::Proxy,
+                message: format!("configuração de proxy inválida '{proxy_url}': {error}"),
+            })?;
+            if let Some(username) = proxy.username.as_deref().filter(|user| !user.is_empty()) {
+                req_proxy = req_proxy.basic_auth(username, proxy.password.as_deref().unwrap_or(""));
+            }
+            if !proxy.no_proxy.is_empty() {
+                if let Some(no_proxy) = reqwest::NoProxy::from_string(&proxy.no_proxy.join(",")) {
+                    req_proxy = req_proxy.no_proxy(Some(no_proxy));
+                }
+            }
+            builder = builder.proxy(req_proxy);
+        }
+    }
+
     let client = builder.build().map_err(|error| {
         Error::Internal(format!("não foi possível criar o cliente HTTP: {error}"))
     })?;
@@ -489,6 +636,9 @@ pub fn settings_from_collection(settings: &CollectionSettings) -> EffectiveSetti
         offline_only: settings.offline_only,
         max_response_bytes: settings.max_response_bytes,
         script_timeout_ms: settings.script_timeout_ms,
+        proxy: settings.proxy.clone(),
+        tls: settings.tls.clone(),
+        collection_root: std::path::PathBuf::new(),
     }
 }
 
@@ -517,5 +667,117 @@ mod tests {
         assert!(is_textual_content_type("application/json"));
         assert!(is_textual_content_type("text/plain; charset=utf-8"));
         assert!(!is_textual_content_type("image/png"));
+    }
+
+    fn dummy_prepared(url: &str) -> PreparedRequest {
+        PreparedRequest {
+            method: "GET".into(),
+            url: url.into(),
+            display_url: url.into(),
+            headers: vec![],
+            display_headers: vec![],
+            auth: None,
+            body_kind: "none".into(),
+            body_preview: None,
+            body_size: 0,
+            effective_variables: vec![],
+            body: PreparedBody::None,
+            secret_values: vec![],
+            resolved_proxy: None,
+            resolved_tls: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn tls_invalid_ca_cert_returns_tls_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad_ca = dir.path().join("bad-ca.pem");
+        std::fs::write(&bad_ca, "not a valid pem").unwrap();
+
+        let mut settings = settings_from_collection(&CollectionSettings::default());
+        settings.collection_root = dir.path().to_path_buf();
+        settings.tls = Some(crate::model::TlsConfig {
+            ca_cert_path: Some("bad-ca.pem".into()),
+            ..Default::default()
+        });
+
+        let options = TransportOptions {
+            settings,
+            cookie_jar: Arc::new(reqwest::cookie::Jar::default()),
+            cancellation: None,
+        };
+        let err = send(dummy_prepared("http://127.0.0.1:18080/echo"), options)
+            .await
+            .unwrap_err();
+        assert_eq!(err.info().category, ErrorCategory::Tls);
+    }
+
+    #[tokio::test]
+    async fn tls_invalid_client_identity_returns_tls_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad_cert = dir.path().join("client.pem");
+        std::fs::write(&bad_cert, "not a valid client cert").unwrap();
+
+        let mut settings = settings_from_collection(&CollectionSettings::default());
+        settings.collection_root = dir.path().to_path_buf();
+        settings.tls = Some(crate::model::TlsConfig {
+            client_cert_path: Some("client.pem".into()),
+            ..Default::default()
+        });
+
+        let options = TransportOptions {
+            settings,
+            cookie_jar: Arc::new(reqwest::cookie::Jar::default()),
+            cancellation: None,
+        };
+        let err = send(dummy_prepared("http://127.0.0.1:18080/echo"), options)
+            .await
+            .unwrap_err();
+        assert_eq!(err.info().category, ErrorCategory::Tls);
+    }
+
+    #[tokio::test]
+    async fn proxy_blocked_in_offline_mode_when_external() {
+        let mut settings = settings_from_collection(&CollectionSettings::default());
+        settings.offline_only = true;
+        settings.proxy = Some(crate::model::ProxyConfig {
+            disabled: false,
+            url: Some("http://proxy.example.com:8080".into()),
+            username: None,
+            password: None,
+            no_proxy: vec![],
+        });
+
+        let options = TransportOptions {
+            settings,
+            cookie_jar: Arc::new(reqwest::cookie::Jar::default()),
+            cancellation: None,
+        };
+        let err = send(dummy_prepared("http://127.0.0.1:18080/echo"), options)
+            .await
+            .unwrap_err();
+        assert_eq!(err.info().category, ErrorCategory::Offline);
+    }
+
+    #[tokio::test]
+    async fn proxy_invalid_url_returns_proxy_error() {
+        let mut settings = settings_from_collection(&CollectionSettings::default());
+        settings.proxy = Some(crate::model::ProxyConfig {
+            disabled: false,
+            url: Some("://invalid-proxy".into()),
+            username: None,
+            password: None,
+            no_proxy: vec![],
+        });
+
+        let options = TransportOptions {
+            settings,
+            cookie_jar: Arc::new(reqwest::cookie::Jar::default()),
+            cancellation: None,
+        };
+        let err = send(dummy_prepared("http://127.0.0.1:18080/echo"), options)
+            .await
+            .unwrap_err();
+        assert_eq!(err.info().category, ErrorCategory::Proxy);
     }
 }

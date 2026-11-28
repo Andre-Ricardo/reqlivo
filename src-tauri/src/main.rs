@@ -8,7 +8,10 @@ use reqlivo::store::{CollectionStore, init_collection};
 use reqlivo::transport::{ResponseProgressEvent, ResponseProgressSink};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_dialog::MessageDialogButtons;
@@ -165,7 +168,7 @@ fn describe_pending(root: PathBuf, error: reqlivo::Error) -> PendingCollection {
 async fn open_collection(
     app: tauri::AppHandle,
     state: State<'_, DesktopState>,
-) -> Result<CollectionStatus, String> {
+) -> Result<Option<CollectionStatus>, String> {
     let folder = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
@@ -175,11 +178,13 @@ async fn open_collection(
     .await
     .map_err(|error| error.to_string())?;
     let Some(folder) = folder else {
-        return Ok(CollectionStatus::ready(&state).await);
+        return Ok(None);
     };
     let path = folder.into_path().map_err(|error| error.to_string())?;
-    match CollectionStore::open(&path) {
+    let status = match CollectionStore::open(&path) {
         Ok(store) => {
+            std::fs::write(&state.last_collection, path.to_string_lossy().as_bytes())
+                .map_err(|error| error.to_string())?;
             let mut application = state.application.write().await;
             if let Some(previous) = application.as_ref() {
                 previous.cancel_all().await;
@@ -187,8 +192,6 @@ async fn open_collection(
             *application = Some(AppState::new(store));
             *state.pending.write().await = None;
             drop(application);
-            std::fs::write(&state.last_collection, path.to_string_lossy().as_bytes())
-                .map_err(|error| error.to_string())?;
             Ok(CollectionStatus::ready(&state).await)
         }
         Err(error) if error.info().category == ErrorCategory::Conflict => {
@@ -216,7 +219,154 @@ async fn open_collection(
                 .await
                 .expect("pending recém-definido"))
         }
+    };
+    status.map(Some)
+}
+
+#[tauri::command]
+async fn create_collection(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<Option<CollectionStatus>, String> {
+    let folder = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Criar nova coleção — selecione uma pasta vazia")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let path = folder.into_path().map_err(|error| error.to_string())?;
+    let store = init_collection(&path, "Minha API").map_err(|error| error.to_string())?;
+    std::fs::write(&state.last_collection, path.to_string_lossy().as_bytes())
+        .map_err(|error| error.to_string())?;
+    {
+        let mut application = state.application.write().await;
+        if let Some(previous) = application.as_ref() {
+            previous.cancel_all().await;
+        }
+        *application = Some(AppState::new(store));
     }
+    *state.pending.write().await = None;
+    Ok(Some(CollectionStatus::ready(&state).await))
+}
+
+/// Somente origem local: não envia HTTP, credenciais, scripts ou dados da coleção.
+fn local_target(url: &str) -> Option<(String, Vec<SocketAddr>)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let default_port = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let (host, port) = if let Some(ipv6) = authority.strip_prefix('[') {
+        let (host, suffix) = ipv6.split_once(']')?;
+        let port = if suffix.is_empty() {
+            default_port
+        } else {
+            suffix.strip_prefix(':')?.parse().ok()?
+        };
+        (host, port)
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        (host, port.parse().ok()?)
+    } else {
+        (authority, default_port)
+    };
+    let addresses = if host.eq_ignore_ascii_case("localhost") {
+        vec![
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
+        ]
+    } else {
+        let ip: IpAddr = host.parse().ok()?;
+        if !ip.is_loopback() {
+            return None;
+        }
+        vec![SocketAddr::new(ip, port)]
+    };
+    let label = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    Some((label, addresses))
+}
+
+fn unavailable_targets(targets: BTreeMap<String, Vec<SocketAddr>>) -> Vec<String> {
+    targets
+        .into_iter()
+        .filter_map(|(label, addresses)| {
+            let reachable = addresses.iter().any(|address| {
+                TcpStream::connect_timeout(address, Duration::from_millis(250)).is_ok()
+            });
+            (!reachable).then_some(label)
+        })
+        .collect()
+}
+
+fn collection_local_targets(
+    store: &CollectionStore,
+    environment: Option<&str>,
+) -> BTreeMap<String, Vec<SocketAddr>> {
+    let mut targets = BTreeMap::new();
+    for request in store.requests.values() {
+        let Ok(input) = store.scope_input(&request.id, environment, &BTreeMap::new()) else {
+            continue;
+        };
+        let resolver = reqlivo::variables::Resolver::build(input);
+        let Ok(url) = resolver.resolve(&request.file.http.url) else {
+            continue;
+        };
+        if let Some((label, addresses)) = local_target(&url) {
+            targets.insert(label, addresses);
+        }
+    }
+    targets
+}
+
+#[tauri::command]
+async fn local_target_status(
+    state: State<'_, DesktopState>,
+    environment: Option<String>,
+) -> Result<Value, String> {
+    let (targets, demo, directory) = {
+        let application = state.application.read().await;
+        let Some(application) = application.as_ref() else {
+            return Ok(json!({"unavailable": [], "demo": false}));
+        };
+        let store = application.store.read().await;
+        let environment = environment.or_else(|| store.default_environment());
+        let targets = collection_local_targets(&store, environment.as_deref());
+        let demo = store.root.ends_with(Path::new("examples").join("demo"));
+        let directory = demo.then(|| {
+            let root = store
+                .root
+                .canonicalize()
+                .unwrap_or_else(|_| store.root.clone());
+            root.parent()
+                .and_then(Path::parent)
+                .unwrap_or(&root)
+                .display()
+                .to_string()
+        });
+        (targets, demo, directory)
+    };
+    // Paraleliza origens distintas para não atrasar a abertura da interface.
+    let mut probes = Vec::new();
+    for (label, addresses) in targets {
+        probes.push(tauri::async_runtime::spawn_blocking(move || {
+            unavailable_targets(BTreeMap::from([(label, addresses)]))
+        }));
+    }
+    let mut unavailable = BTreeSet::new();
+    for probe in probes {
+        unavailable.extend(probe.await.map_err(|error| error.to_string())?);
+    }
+    Ok(json!({"unavailable": unavailable, "demo": demo, "demoDirectory": directory}))
 }
 
 #[tauri::command]
@@ -422,6 +572,8 @@ fn main() {
             api_request_with_progress,
             collection_status,
             open_collection,
+            create_collection,
+            local_target_status,
             migration_inspect,
             migration_apply,
             migration_rollback,
@@ -432,4 +584,54 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("não foi possível iniciar o Reqlivo");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn local_probe_only_accepts_loopback_http_origins() {
+        for url in [
+            "https://example.com/echo",
+            "http://192.168.0.1/",
+            "file:///tmp/demo",
+            "http://localhost.evil/",
+            "http://127.0.0.1:bad/",
+        ] {
+            assert!(local_target(url).is_none(), "{url}");
+        }
+        assert_eq!(
+            local_target("http://user:secret@127.0.0.1:18080/echo?secret=1")
+                .unwrap()
+                .0,
+            "127.0.0.1:18080"
+        );
+        assert_eq!(local_target("https://LOCALHOST/echo").unwrap().1.len(), 2);
+        assert_eq!(
+            local_target("http://[::1]:18080/echo").unwrap().0,
+            "[::1]:18080"
+        );
+    }
+
+    #[test]
+    fn local_probe_distinguishes_closed_and_listening_ports() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let targets = BTreeMap::from([(address.to_string(), vec![address])]);
+        assert!(unavailable_targets(targets.clone()).is_empty());
+        drop(listener);
+        assert_eq!(unavailable_targets(targets), vec![address.to_string()]);
+    }
+
+    #[test]
+    fn demo_templates_resolve_and_repeated_origins_are_probed_once() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/demo");
+        let store = CollectionStore::open(root).unwrap();
+        let environment = store.default_environment();
+        let targets = collection_local_targets(&store, environment.as_deref());
+        assert_eq!(targets.len(), 1);
+        assert!(targets.contains_key("127.0.0.1:18080"));
+    }
 }

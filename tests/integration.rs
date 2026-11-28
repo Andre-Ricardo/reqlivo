@@ -805,29 +805,26 @@ async fn desktop_send_streams_ordered_bytes_before_completion() {
 
     let mut streamed = Vec::new();
     let mut cumulative_sizes = Vec::new();
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        match event {
-            ResponseProgressEvent::Chunk {
-                base64,
-                size_bytes,
-                truncated,
-            } => {
-                assert!(!send.is_finished(), "o primeiro chunk chegou só no fim");
-                assert!(!truncated);
-                streamed.extend(
-                    base64::engine::general_purpose::STANDARD
-                        .decode(base64)
-                        .unwrap(),
-                );
-                cumulative_sizes.push(size_bytes);
-                break;
-            }
-            ResponseProgressEvent::Headers { .. } => panic!("headers duplicados"),
+    let event = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match event {
+        ResponseProgressEvent::Chunk {
+            base64,
+            size_bytes,
+            truncated,
+        } => {
+            assert!(!send.is_finished(), "o primeiro chunk chegou só no fim");
+            assert!(!truncated);
+            streamed.extend(
+                base64::engine::general_purpose::STANDARD
+                    .decode(base64)
+                    .unwrap(),
+            );
+            cumulative_sizes.push(size_bytes);
         }
+        ResponseProgressEvent::Headers { .. } => panic!("headers duplicados"),
     }
 
     let response = send.await.unwrap().unwrap();

@@ -548,13 +548,27 @@ async fn list_environments(State(state): State<AppState>) -> Json<EnvironmentsVi
         .manifest
         .secret_refs()
         .iter()
-        .map(|reference| SecretRefView {
-            name: reference.name.clone(),
-            environment: reference.environment.clone(),
-            provider: reference.provider,
-            key: reference.key.clone(),
-            available: reference.provider == SecretProvider::Env
-                && std::env::var(&reference.key).is_ok(),
+        .map(|reference| {
+            let available = match reference.provider {
+                SecretProvider::Env => std::env::var(&reference.key).is_ok(),
+                SecretProvider::File => {
+                    let path = std::path::Path::new(&reference.key);
+                    let full = if path.is_absolute() {
+                        path.to_path_buf()
+                    } else {
+                        store.root.join(path)
+                    };
+                    full.is_file()
+                }
+                SecretProvider::System => false,
+            };
+            SecretRefView {
+                name: reference.name.clone(),
+                environment: reference.environment.clone(),
+                provider: reference.provider,
+                key: reference.key.clone(),
+                available,
+            }
         })
         .collect();
     Json(EnvironmentsView {
@@ -729,6 +743,12 @@ async fn save_settings(
         return Err(
             Error::Validation("script_timeout_ms deve ficar entre 50 e 60000".into()).into(),
         );
+    }
+    if let Some(proxy) = &body.settings.proxy {
+        crate::model::validate_proxy_config(proxy)?;
+    }
+    if let Some(tls) = &body.settings.tls {
+        crate::model::validate_tls_config(tls)?;
     }
     let mut store = state.store.write().await;
     store.update_settings_with(
