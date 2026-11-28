@@ -8,7 +8,9 @@ O **Reqlivo** é um cliente de APIs open source que funciona localmente, sem cri
 
 Inspirado no [Insomnia](https://insomnia.rest/) e no [Bruno](https://www.usebruno.com/). Projeto independente, sem afiliação com esses produtos.
 
-> **MVP funcional com persistência recuperável e resposta incremental (0.4.0 publicada):** HTTP, ambientes, autenticação, scripts, testes, importação/exportação, rascunhos, lixeira, migração com rollback e prévia de resposta durante o envio. A [release 0.4.0](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.4.0) foi publicada em 2026-11-02 com instaladores Linux/Windows e `SHA256SUMS`; a 0.3.0 permanece como release anterior. Consulte as [limitações](limitacoes.md) para conhecer o escopo atual.
+> **Versão 0.5.0 publicada:** cliente local-first com persistência recuperável, resposta incremental, servidor MCP, TLS/mTLS, proxies e segredos por referência em ambiente ou arquivo. [Baixe a release](https://github.com/Andre-Ricardo/reqlivo/releases/tag/v0.5.0) e consulte as [limitações](limitacoes.md) para conhecer o escopo e as pendências de validação. Os guias de MCP e transporte também registram contratos e propostas; cenários planejados não equivalem a testes executados.
+
+![Reqlivo no Linux, com árvore de coleção, editor de requisição e painel de resposta](assets/reqlivo-desktop-linux.png)
 
 ## Comece em poucos comandos
 
@@ -31,6 +33,7 @@ O aplicativo abre uma janela nativa. Consulte [desktop e releases](desktop.md) p
 |---|---|
 | [Uso](uso.md) | Instalação, interface, CLI, ambientes e execução. |
 | [Formato da coleção](formato.md) | YAML, variáveis, autenticação, scripts e segredos. |
+| [MCP e transporte avançado](mcp-e-transporte-avancado.md) | Contratos de integração com agentes, TLS/mTLS, proxies e escopo de validação. |
 | [Escopo do MVP](mvp.md) | Funcionalidades implementadas e critérios de aceite. |
 | [Notas da 0.4.0](release-0.4.0.md) | Resposta incremental, contratos, validação executada e limites. |
 | [Notas da 0.3.0](release-0.3.0.md) | Funcionalidades entregues, migração, compatibilidade e limites. |
@@ -61,8 +64,10 @@ A demonstração usa somente dados sintéticos e um servidor HTTP em loopback. O
 - HTTP com parâmetros, headers, vários tipos de corpo e autenticação Basic, Bearer ou API key.
 - Prévia incremental de headers e corpo no envio interativo, com UTF-8 preservado entre blocos e resposta final autoritativa.
 - Ambientes e variáveis com herança, scripts síncronos e asserções declarativas.
-- Importação/exportação de cURL, Postman e OpenCollection, com limites descritos nos guias.
-- Referências de segredos por variáveis do processo e mascaramento de valores conhecidos.
+- Importação de cURL, Postman v2.1, OpenCollection e OpenAPI 2.0/3.x; exportação de cURL, Postman, OpenCollection e projeto sanitizado.
+- Referências de segredos por variáveis do processo ou arquivo e mascaramento de valores conhecidos.
+- Servidor MCP via stdio com 10 tools, 4 resources e 2 prompts para agentes e IDEs.
+- Transporte com CA customizada, certificado de cliente PEM, proxy HTTP/HTTPS, autenticação Basic e bypass por requisição.
 - Rascunhos protegidos, aviso de edição externa, lixeira restaurável e migração com rollback verificável.
 
 ## Participe
